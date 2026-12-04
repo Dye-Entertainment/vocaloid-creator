@@ -1,0 +1,8 @@
+build-*/
+cmake-*/
+site/
+imgui.ini
+*.log
+.idea/
+.vscode/
+resources/templates/
