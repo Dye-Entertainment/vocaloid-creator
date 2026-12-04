@@ -9,7 +9,7 @@ Last updated: 2026-12-04 (VC-1).
 | Build: desktop (Linux, Clang) | ✅ | `make linux`; evogen built automatically once |
 | Build: WebAssembly | ✅ | `make web` / `make pages`; loads and runs in headless Chromium |
 | CI → `gh-pages` | ✅ written, ⏳ untested on GitHub | needs `EVOGINE_SSH_KEY` secret and the Pages source set once |
-| Core unit tests | ✅ 836 checks | WAV, FFT, DSP, analysis, processing, ZIP, voicebank lifecycle and recovery, dialogue, profiles, singing, settings |
+| Core unit tests | ✅ 861 checks | WAV, FFT, DSP, analysis, processing, ZIP, voicebank lifecycle and recovery, dialogue, profiles, singing, speaking, settings |
 | Main menu, sidebar navigation, dark theme | ✅ | |
 | Creation wizard (6 steps) | ✅ | |
 | Recording studio (manual + hands-free, VAD, auto-stop, review, shortcuts) | ✅ | smoke-tested without a real microphone (see below) |
@@ -19,7 +19,7 @@ Last updated: 2026-12-04 (VC-1).
 | Manager (rename, duplicate, delete, import, export) | ✅ | |
 | Editor (takes, approve, timing markers, reprocess) | ✅ | |
 | Export (bank ZIP with oto.ini/character.txt, samples ZIP, oto.ini) | ✅ | |
-| Singing preview (EXPERIMENTAL) | ✅ | TD-PSOLA concatenation |
+| Voice preview: Sing + Speak modes (EXPERIMENTAL) | ✅ | TD-PSOLA concatenation; Speak adds a sentence input and an intonation model |
 | Retro Dialogue Studio (13 presets, all controls, typewriter preview, profiles, variations, exports) | ✅ | |
 | Browser persistence (IDBFS) with timeout fallback | ✅ | |
 

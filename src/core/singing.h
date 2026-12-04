@@ -42,7 +42,8 @@ struct SingingSample
 {
     AudioBuffer audio;
     SampleTiming timing;
-    std::vector<PitchFrame> pitch;
+    std::vector<PitchFrame> pitch; // TrackPitch() of audio; empty = unknown (PSOLA uses a nominal period)
+    float meanPitchHz = 0.0f;      // natural speaking pitch of the take, 0 = unknown
 };
 
 // Returns the sample for a phoneme id, or nullptr if the bank has none.
@@ -59,6 +60,28 @@ SingingRender RenderSinging(
     const std::vector<SingingNote> &notes, const SingingSettings &settings,
     const SampleProvider &provider, int output_rate
 );
+
+struct SyllableRenderOptions
+{
+    float gain = 1.0f;
+    float crossfadeMs = 35.0f;
+    double maxConsonantSeconds = 0.25; // longer consonant parts are cut at the front
+    double releaseFraction = 0.3;      // at most this share of the note plays the sample's tail
+};
+
+// Shared by the singing and speaking previews: adds one syllable to `out` (at output_rate). The
+// consonant is copied unshifted *before* start_seconds; the vowel starts at start_seconds, lasts
+// duration_seconds (looping the sustain region if needed) and follows hz_at(seconds into the
+// vowel) with TD-PSOLA. Returns the length of the consonant part in seconds.
+double RenderSyllable(
+    std::vector<float> &out, const SingingSample &sample, int output_rate, double start_seconds,
+    double duration_seconds, const std::function<float(double)> &hz_at, const SyllableRenderOptions &options
+);
+// Scales the samples down so the peak does not exceed `ceiling` (never boosts).
+void NormalizePeak(std::vector<float> &samples, float ceiling);
+
+// Longest phoneme id of the set that matches `word` at `position` (case-insensitive); empty if none.
+std::string LongestPhonemeAt(const std::string &word, size_t position, const PhonemeSet &set);
 
 // Splits romanised lyrics into phoneme ids of the set (greedy longest match per word).
 std::vector<std::string> LyricsToPhonemes(

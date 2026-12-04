@@ -36,9 +36,16 @@ It runs as a desktop application and in the browser (WebAssembly), built on the
   ZIP; pick the take used for synthesis, approve/reject, drag timing markers, reprocess.
 - **Export** – complete voicebank ZIP (re-importable, with `oto.ini` + `character.txt` for UTAU-style
   tools), processed samples only, or `oto.ini` only.
-- **Singing preview (experimental)** – lyrics → automatic melody or a text score, rendered with
-  TD-PSOLA pitch shifting, vowel looping, vibrato and portamento. It is a preview for checking
-  samples, not a finished singing synthesiser.
+- **Voice preview (experimental)** – two modes:
+  - *Sing*: lyrics → automatic melody or a text score, rendered with TD-PSOLA pitch shifting,
+    vowel looping, vibrato and portamento.
+  - *Speak*: type a sentence (romanised syllables, e.g. `konnichiwa! kore wa watashi no koe.`)
+    and hear it spoken at your natural pitch with a simple intonation model: declination over a
+    phrase, falling statements, rising questions (`?`), livelier exclamations (`!`), pauses for
+    punctuation and short stops for doubled consonants. Speed, pitch, expressiveness and pause
+    length are adjustable.
+
+  Both are previews for checking samples, not a finished singing or text-to-speech synthesiser.
 - **Retro Dialogue Studio** – record a syllable (or reuse a voicebank take) and turn it into
   dialogue blips: 13 presets (Classic RPG, Indie monotone/“Undertale-inspired”, Retro 8-bit,
   Retro 16-bit, Cute, Deep monster, Robotic, High-pitched, Glitch, Cartoon, Electronic, Soft,

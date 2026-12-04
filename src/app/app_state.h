@@ -5,6 +5,7 @@
 #include "core/dialogue_profile.h"
 #include "core/settings.h"
 #include "core/singing.h"
+#include "core/speech.h"
 #include "core/voicebank_store.h"
 
 #include <map>
@@ -149,8 +150,18 @@ struct DialogueState
     char importPath[512] = "";
 };
 
+enum class PreviewMode
+{
+    Sing,
+    Speak
+};
+
 struct SingingState
 {
+    PreviewMode mode = PreviewMode::Sing;
+    char sentence[1024] = "";
+    std::string sentenceSeededFor; // phoneme set the example sentence was picked for
+    SpeechSettings speech;
     char lyrics[512] = "sa ku ra sa ku ra";
     char score[4096] = "";
     bool scoreSeeded = false;

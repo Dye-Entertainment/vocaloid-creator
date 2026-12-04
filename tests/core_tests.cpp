@@ -10,6 +10,7 @@
 #include "core/processing.h"
 #include "core/settings.h"
 #include "core/singing.h"
+#include "core/speech.h"
 #include "core/voicebank_store.h"
 #include "core/wav.h"
 
@@ -714,6 +715,63 @@ TEST(SingingPreview)
     const size_t b0 = static_cast<size_t>((render.noteStartSeconds[1] + 0.3) * 48000);
     second.samples.assign(render.audio.samples.begin() + b0, render.audio.samples.begin() + b0 + static_cast<size_t>(beat * 48000));
     CHECK_NEAR(MedianPitch(TrackPitch(second)), MidiToHz(64), 10.0);
+}
+
+TEST(SpeakingPreview)
+{
+    const auto sets = BuiltInPhonemeSets();
+    const PhonemeSet &ja = sets[0];
+    const auto plan = PlanSpeech("Konnichiwa, kitte kudasai... sore wa nan ka?", ja, 1.0f);
+    std::vector<std::string> ids;
+    for (const auto &s : plan.syllables)
+    {
+        ids.push_back(s.phoneme);
+    }
+    // "da" is not in the basic set; the doubled "tt" becomes a short stop, not an unknown letter.
+    CHECK(plan.unknown.size() == 1 && plan.unknown[0] == "d");
+    CHECK(ids.size() >= 5 && ids[0] == "ko" && ids[1] == "n" && ids[2] == "ni" && ids[3] == "chi" && ids[4] == "wa");
+    CHECK(plan.syllables[0].wordStart && !plan.syllables[1].wordStart);
+    CHECK(plan.syllables[4].phraseEnd && plan.syllables[4].pauseAfterSeconds > 0.1f);
+    CHECK(plan.syllables[5].phoneme == "ki" && plan.syllables[5].pauseAfterSeconds > 0.0f && plan.syllables[5].pauseAfterSeconds < 0.1f);
+    const auto &last = plan.syllables.back();
+    CHECK(last.phoneme == "ka" && last.phraseEnd);
+    CHECK(last.endSemitones > last.startSemitones + 2.0f); // question rises
+    const auto statement = PlanSpeech("sakura.", ja, 1.0f);
+    CHECK(statement.syllables.back().endSemitones < statement.syllables.back().startSemitones); // statement falls
+    CHECK(statement.syllables.front().startSemitones > statement.syllables.back().startSemitones); // declination
+    const auto flat = PlanSpeech("sakura sakura", ja, 0.0f);
+    for (const auto &s : flat.syllables)
+    {
+        CHECK_NEAR(s.startSemitones, 0.0, 1e-4);
+    }
+    CHECK(PlanSpeech("\xE2\x80\x9Csa\xE2\x80\x9D \xC3\xA9", ja, 1.0f).unknown == std::vector<std::string>{"\xC3\xA9"});
+
+    SingingSample sample;
+    sample.audio = SyntheticSyllable(200.0f, 780.0f, 1300.0f, 0.8f, 0.0f, 0.1f);
+    sample.pitch = TrackPitch(sample.audio);
+    sample.timing = EstimateTiming(sample.audio, FindEntry(ja, "a"));
+    CHECK_NEAR(NaturalSpeakingPitch({&sample}), 200.0, 8.0);
+    CHECK(NaturalSpeakingPitch({}, 123.0f) == 123.0f);
+
+    SpeechSettings settings;
+    settings.expressiveness = 0.0f;
+    const auto speech = PlanSpeech("a a a a. aa", ja, 0.0f);
+    const auto render = RenderSpeech(speech, settings, 200.0f, [&](const std::string &id) -> const SingingSample * { return id == "a" ? &sample : nullptr; }, 48000);
+    CHECK(!render.audio.samples.empty() && render.warnings.empty());
+    CHECK(render.noteStartSeconds.size() == 6);
+    // Syllables are short (speech, not notes) and the full stop adds a pause.
+    CHECK(render.noteStartSeconds[1] - render.noteStartSeconds[0] < 0.25f);
+    CHECK(render.noteStartSeconds[4] - render.noteStartSeconds[3] > 0.5f);
+    AudioBuffer middle;
+    middle.sampleRate = 48000;
+    const size_t m0 = static_cast<size_t>(render.noteStartSeconds[0] * 48000);
+    middle.samples.assign(render.audio.samples.begin() + m0, render.audio.samples.begin() + static_cast<size_t>(render.noteStartSeconds[3] * 48000));
+    CHECK_NEAR(MedianPitch(TrackPitch(middle)), 200.0, 10.0); // monotone at the natural pitch
+    settings.speed = 2.0f;
+    const auto fast = RenderSpeech(speech, settings, 200.0f, [&](const std::string &id) -> const SingingSample * { return id == "a" ? &sample : nullptr; }, 48000);
+    CHECK(fast.audio.samples.size() < render.audio.samples.size());
+    const auto missing = RenderSpeech(PlanSpeech("ka ka", ja, 1.0f), settings, 200.0f, [](const std::string &) -> const SingingSample * { return nullptr; }, 48000);
+    CHECK(missing.warnings.size() == 1);
 }
 
 TEST(SettingsRoundTrip)

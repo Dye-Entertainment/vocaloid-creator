@@ -61,8 +61,14 @@ The singing preview (`singing.h`) is intentionally behind two small interfaces:
 - `SampleProvider` – phoneme id → audio + `SampleTiming` + pitch contour (from the voicebank);
 - `RenderSinging(notes, settings, provider, rate)` – notes in, audio out.
 
+The speaking preview (`speech.h`) sits on the same boundary: `PlanSpeech(text, set, expressiveness)`
+turns a sentence into syllables with durations, pauses and an intonation contour (in semitones
+relative to the speaker's natural pitch), and `RenderSpeech(plan, settings, base_hz, provider, rate)`
+renders it. Both renderers share `RenderSyllable` (consonant copy + TD-PSOLA vowel with a pitch
+function), so an improved syllable renderer benefits both modes.
+
 A real synthesis engine (vocoder-based, concatenative with spectral smoothing, or neural) can
-replace `RenderSinging` without touching recording, storage or the UI. The voicebank already stores
+replace `RenderSinging`/`RenderSpeech` without touching recording, storage or the UI. The voicebank already stores
 what such engines need: per-take timing (UTAU semantics), pitch contours, voice range and an
 `expression` slot for multi-expression banks.
 

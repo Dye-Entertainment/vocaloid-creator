@@ -351,7 +351,8 @@ void DrawAbout(AppContext &app)
                        "voicebanks; there is no account and no server. Exports are files you save yourself.");
     ImGui::Spacing();
     ui::Heading("What is experimental");
-    ImGui::TextWrapped("The Singing Preview is a simple concatenative preview (TD-PSOLA pitch shifting and vowel looping). "
+    ImGui::TextWrapped("The Voice Preview is a simple concatenative preview (TD-PSOLA pitch shifting and vowel looping). Its Speak mode "
+                       "joins your syllables with a basic intonation model; it is not a text-to-speech engine. "
                        "Spoken syllables alone cannot produce natural singing; a real singing synthesizer needs singing-specific "
                        "recordings and acoustic modelling. The voicebank format already stores what such an engine needs. "
                        "The pronunciation check is a heuristic based on formants and consonant onsets, not speech recognition - "

@@ -144,7 +144,7 @@ void Accept(AppContext &app, bool manual)
     {
         SetPhase(r, RecordPhase::Idle);
         SetMessage(r, "Every sound is recorded and approved. Your voicebank is complete!", ToastKind::Success);
-        app.Notify("Voicebank complete! Try the Singing Preview or export it.", ToastKind::Success);
+        app.Notify("Voicebank complete! Try the Voice Preview or export it.", ToastKind::Success);
         return;
     }
     if (app.settings.autoAdvance)
@@ -706,13 +706,13 @@ void DrawRecording(AppContext &app)
             ImGui::Dummy(ImVec2(0, 4));
             ui::BeginCard("##complete", ImVec2(0, 0), true);
             ui::Heading("Your voicebank is complete!");
-            ui::MutedWrapped("All sounds are recorded and approved. You can fine-tune timing in the editor, hear an experimental singing preview, or export the bank.");
+            ui::MutedWrapped("All sounds are recorded and approved. You can fine-tune timing in the editor, hear an experimental singing or speaking preview, or export the bank.");
             if (ui::PrimaryButton("Open editor"))
             {
                 app.Navigate(Screen::Editor);
             }
             ImGui::SameLine();
-            if (ui::SecondaryButton("Singing preview"))
+            if (ui::SecondaryButton("Voice preview"))
             {
                 app.Navigate(Screen::Singing);
             }

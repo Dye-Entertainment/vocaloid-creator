@@ -1,17 +1,21 @@
 #include "app/screens.h"
 #include "app/ui.h"
 #include "core/file_utils.h"
+#include "core/speech.h"
 #include "core/wav.h"
 #include "platform/platform.h"
 
 #include <cstdio>
 #include <memory>
 
+// Voice Preview: an experimental "Sing" mode (lyrics + score) and "Speak" mode (a typed sentence).
 namespace myvoice
 {
 namespace
 {
-constexpr int kSingingRate = 48000;
+constexpr int kPreviewRate = 48000;
+
+using SampleMap = std::map<std::string, SingingSample>;
 
 void EnsureSingingCache(AppContext &app)
 {
@@ -40,11 +44,67 @@ void EnsureSingingCache(AppContext &app)
         SingingSample sample;
         sample.audio = *audio;
         sample.timing = take->timing;
+        sample.meanPitchHz = take->meanPitchHz;
         s.cache[id] = std::move(sample);
     }
 }
 
-void SubmitRender(AppContext &app)
+// Copies the cache for a background job. Pitch tracks are computed in the job (once per sample)
+// so TD-PSOLA places its grains on real pitch periods.
+std::shared_ptr<SampleMap> SnapshotSamples(AppContext &app)
+{
+    EnsureSingingCache(app);
+    return std::make_shared<SampleMap>(app.singing.cache);
+}
+
+void TrackMissingPitch(SampleMap &samples)
+{
+    for (auto &[id, sample] : samples)
+    {
+        if (sample.pitch.empty() && !sample.audio.samples.empty())
+        {
+            sample.pitch = TrackPitch(sample.audio);
+        }
+    }
+}
+
+SampleProvider ProviderFor(const std::shared_ptr<SampleMap> &samples)
+{
+    return [samples](const std::string &id) -> const SingingSample *
+    {
+        auto it = samples->find(id);
+        return it == samples->end() ? nullptr : &it->second;
+    };
+}
+
+// Runs on the UI thread when a render finishes: keeps the pitch tracks and plays the result.
+JobQueue::Completion FinishRender(AppContext *context, std::shared_ptr<SampleMap> samples, std::shared_ptr<SingingRender> render, std::string bank_id)
+{
+    return [context, samples, render, bank_id]()
+    {
+        auto &state = context->singing;
+        if (state.cacheBank == bank_id)
+        {
+            for (auto &[id, sample] : *samples)
+            {
+                auto it = state.cache.find(id);
+                if (it != state.cache.end() && it->second.pitch.empty())
+                {
+                    it->second.pitch = sample.pitch;
+                }
+            }
+        }
+        state.render = std::move(*render);
+        for (const auto &warning : state.render->warnings)
+        {
+            state.messages.push_back(warning);
+        }
+        context->audio.StopAll();
+        state.playback = context->audio.Play(state.render->audio);
+    };
+}
+
+void SubmitSingRender(AppContext &app)
 {
     auto &s = app.singing;
     std::vector<std::string> errors;
@@ -55,48 +115,94 @@ void SubmitRender(AppContext &app)
         s.messages.push_back("The score has no notes.");
         return;
     }
-    EnsureSingingCache(app);
-    auto samples = std::make_shared<std::map<std::string, SingingSample>>(s.cache);
+    auto samples = SnapshotSamples(app);
     const SingingSettings settings = s.settings;
     AppContext *context = &app;
+    const std::string bank_id = app.bank->id;
     app.jobs.Submit("Rendering singing preview", [=]() -> JobQueue::Completion {
-        auto render = std::make_shared<SingingRender>(RenderSinging(notes, settings, [samples](const std::string &id) -> const SingingSample *
-        {
-            auto it = samples->find(id);
-            return it == samples->end() ? nullptr : &it->second;
-        }, kSingingRate));
-        return [context, render]()
-        {
-            auto &state = context->singing;
-            state.render = std::move(*render);
-            for (const auto &warning : state.render->warnings)
-            {
-                state.messages.push_back(warning);
-            }
-            context->audio.StopAll();
-            state.playback = context->audio.Play(state.render->audio);
-        };
+        TrackMissingPitch(*samples);
+        auto render = std::make_shared<SingingRender>(RenderSinging(notes, settings, ProviderFor(samples), kPreviewRate));
+        return FinishRender(context, samples, render, bank_id);
     });
 }
-} // namespace
 
-void DrawSinging(AppContext &app)
+void SubmitSpeakRender(AppContext &app)
 {
-    if (!app.bank)
+    auto &s = app.singing;
+    s.messages.clear();
+    const SpeechPlan plan = PlanSpeech(s.sentence, app.bank->phonemeSet, s.speech.expressiveness);
+    if (!plan.unknown.empty())
     {
-        DrawNoVoicebank(app, "Singing Preview");
+        std::string letters;
+        for (const auto &u : plan.unknown)
+        {
+            if (letters.find("'" + u + "'") == std::string::npos)
+            {
+                letters += (letters.empty() ? "" : ", ") + ("'" + u + "'");
+            }
+        }
+        s.messages.push_back("Not in this voicebank's sound set, skipped: " + letters);
+    }
+    if (plan.syllables.empty())
+    {
+        s.messages.push_back("Type a sentence using the syllables of this voicebank.");
         return;
     }
+    auto samples = SnapshotSamples(app);
+    const SpeechSettings settings = s.speech;
+    AppContext *context = &app;
+    const std::string bank_id = app.bank->id;
+    app.jobs.Submit("Rendering speaking preview", [=]() -> JobQueue::Completion {
+        TrackMissingPitch(*samples);
+        std::vector<const SingingSample *> all;
+        for (const auto &[id, sample] : *samples)
+        {
+            all.push_back(&sample);
+        }
+        const float base_hz = NaturalSpeakingPitch(all);
+        auto render = std::make_shared<SingingRender>(RenderSpeech(plan, settings, base_hz, ProviderFor(samples), kPreviewRate));
+        return FinishRender(context, samples, render, bank_id);
+    });
+}
+
+// An example sentence that only uses sounds of the given phoneme set's language.
+const char *ExampleSentence(const PhonemeSet &set)
+{
+    if (set.language == "es")
+    {
+        return "ola! yo me yamo maria. i tu?";
+    }
+    if (set.language == "en")
+    {
+        return "hey! haw aa yuw? ay aem fayn.";
+    }
+    return "konnichiwa! kore wa watashi no koe. sukoshi hayai ka na?";
+}
+
+void DrawModeSwitch(AppContext &app)
+{
     auto &s = app.singing;
-    ui::Title("Singing Preview");
+    const ImVec2 size(140, 0);
+    auto mode_button = [&](const char *label, PreviewMode mode)
+    {
+        const bool active = s.mode == mode;
+        const bool clicked = active ? ui::PrimaryButton(label, size) : ui::SecondaryButton(label, size);
+        if (clicked && !active)
+        {
+            s.mode = mode;
+            s.messages.clear();
+            s.render.reset();
+            app.audio.StopAll();
+        }
+    };
+    mode_button("Sing", PreviewMode::Sing);
     ImGui::SameLine();
-    ui::Pill("EXPERIMENTAL", ToastKind::Warning);
-    ui::MutedWrapped("A rough preview of how your voicebank could sing. It stretches and re-pitches your spoken recordings, so "
-                     "expect a robotic sound - this is not the final synthesis engine. It is useful to spot samples with bad "
-                     "timing or noise. Only approved or selected takes are used.");
-    ImGui::Dummy(ImVec2(0, 6));
-    const float half = (ImGui::GetContentRegionAvail().x - 16) * 0.5f;
-    ImGui::BeginChild("##singleft", ImVec2(half, 0), ImGuiChildFlags_AutoResizeY);
+    mode_button("Speak", PreviewMode::Speak);
+}
+
+void DrawSingInputs(AppContext &app)
+{
+    auto &s = app.singing;
     ui::BeginCard("##lyrics", ImVec2(0, 0), true);
     ui::Heading("1. Lyrics");
     ui::MutedWrapped(("Romanised syllables from " + app.bank->phonemeSet.name + ", separated by spaces.").c_str());
@@ -124,12 +230,45 @@ void DrawSinging(AppContext &app)
     ui::Muted("One note per line: lyric note beats   e.g.  ka C4 1   or  - 0 0.5 for a rest");
     ImGui::InputTextMultiline("##scoretext", s.score, sizeof(s.score), ImVec2(-1, 220));
     ui::EndCard();
-    ImGui::EndChild();
-    ImGui::SameLine(0, 16);
-    ImGui::BeginChild("##singright", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY);
-    ui::BeginCard("##singsettings", ImVec2(0, 0));
-    ui::Heading("3. Expression");
-    auto &st = s.settings;
+}
+
+void DrawSpeakInputs(AppContext &app)
+{
+    auto &s = app.singing;
+    if (s.sentenceSeededFor != app.bank->phonemeSet.id) // first visit, or a bank with another sound set
+    {
+        std::snprintf(s.sentence, sizeof(s.sentence), "%s", ExampleSentence(app.bank->phonemeSet));
+        s.sentenceSeededFor = app.bank->phonemeSet.id;
+    }
+    ui::BeginCard("##sentence", ImVec2(0, 0), true);
+    ui::Heading("1. What should it say?");
+    ui::MutedWrapped(("Type a sentence in romanised syllables from " + app.bank->phonemeSet.name +
+                      " (e.g. konnichiwa). Words can be written normally; punctuation adds pauses, "
+                      "'?' makes it a question and '!' sounds excited.")
+                         .c_str());
+    ImGui::InputTextMultiline("##sentencetext", s.sentence, sizeof(s.sentence), ImVec2(-1, 120));
+    if (ui::SecondaryButton("Example sentence"))
+    {
+        std::snprintf(s.sentence, sizeof(s.sentence), "%s", ExampleSentence(app.bank->phonemeSet));
+    }
+    ImGui::SameLine();
+    if (ui::SecondaryButton("Clear"))
+    {
+        s.sentence[0] = 0;
+    }
+    ui::EndCard();
+    ImGui::Spacing();
+    ui::BeginCard("##speakhow", ImVec2(0, 0));
+    ui::Heading("How it speaks");
+    ui::MutedWrapped("Each syllable uses your recording at a natural speaking length and your own speaking pitch. "
+                     "The pitch drifts down over a phrase, statements fall at the end, questions rise. Doubled "
+                     "consonants (kitte) add a short stop. Syllables that are not recorded yet are skipped.");
+    ui::EndCard();
+}
+
+void DrawSingSettings(AppContext &app)
+{
+    auto &st = app.singing.settings;
     ImGui::SetNextItemWidth(220);
     ImGui::SliderFloat("Tempo", &st.tempoBpm, 50.0f, 200.0f, "%.0f BPM");
     ImGui::SetNextItemWidth(220);
@@ -146,10 +285,83 @@ void DrawSinging(AppContext &app)
     ImGui::SliderFloat("Crossfade", &st.crossfadeMs, 5.0f, 120.0f, "%.0f ms");
     ImGui::SetNextItemWidth(220);
     ImGui::SliderFloat("Volume", &st.volume, 0.0f, 1.0f, "%.2f");
-    ImGui::Spacing();
-    if (ui::PrimaryButton("Render and play", ImVec2(-1, 38), s.score[0] != 0 && !app.jobs.Busy()))
+}
+
+void DrawSpeakSettings(AppContext &app)
+{
+    auto &st = app.singing.speech;
+    ImGui::SetNextItemWidth(220);
+    ImGui::SliderFloat("Speed", &st.speed, 0.5f, 2.0f, "%.2fx");
+    ImGui::SetNextItemWidth(220);
+    ImGui::SliderFloat("Pitch", &st.pitchSemitones, -12.0f, 12.0f, "%+.0f semitones");
+    ImGui::SetNextItemWidth(220);
+    ImGui::SliderFloat("Expressiveness", &st.expressiveness, 0.0f, 2.0f, st.expressiveness < 0.05f ? "monotone" : "%.2f");
+    ImGui::SetNextItemWidth(220);
+    ImGui::SliderFloat("Pauses", &st.pauseScale, 0.0f, 2.5f, "%.2fx");
+    ImGui::SetNextItemWidth(220);
+    ImGui::SliderFloat("Crossfade", &st.crossfadeMs, 5.0f, 60.0f, "%.0f ms");
+    ImGui::SetNextItemWidth(220);
+    ImGui::SliderFloat("Volume", &st.volume, 0.0f, 1.0f, "%.2f");
+    if (ui::SecondaryButton("Reset"))
     {
-        SubmitRender(app);
+        st = SpeechSettings{};
+    }
+}
+} // namespace
+
+void DrawSinging(AppContext &app)
+{
+    if (!app.bank)
+    {
+        DrawNoVoicebank(app, "Voice Preview");
+        return;
+    }
+    auto &s = app.singing;
+    const bool speak = s.mode == PreviewMode::Speak;
+    ui::Title("Voice Preview");
+    ImGui::SameLine();
+    ui::Pill("EXPERIMENTAL", ToastKind::Warning);
+    ui::MutedWrapped("A rough preview of how your voicebank could sing or speak. It joins, stretches and re-pitches your "
+                     "recordings, so expect a robotic sound - this is not the final synthesis engine. It is useful to spot "
+                     "samples with bad timing or noise. Only approved or selected takes are used.");
+    ImGui::Dummy(ImVec2(0, 4));
+    DrawModeSwitch(app);
+    ImGui::Dummy(ImVec2(0, 6));
+    const float half = (ImGui::GetContentRegionAvail().x - 16) * 0.5f;
+    ImGui::BeginChild("##singleft", ImVec2(half, 0), ImGuiChildFlags_AutoResizeY);
+    if (speak)
+    {
+        DrawSpeakInputs(app);
+    }
+    else
+    {
+        DrawSingInputs(app);
+    }
+    ImGui::EndChild();
+    ImGui::SameLine(0, 16);
+    ImGui::BeginChild("##singright", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY);
+    ui::BeginCard("##singsettings", ImVec2(0, 0));
+    ui::Heading(speak ? "2. Voice" : "3. Expression");
+    if (speak)
+    {
+        DrawSpeakSettings(app);
+    }
+    else
+    {
+        DrawSingSettings(app);
+    }
+    ImGui::Spacing();
+    const bool has_input = speak ? s.sentence[0] != 0 : s.score[0] != 0;
+    if (ui::PrimaryButton(speak ? "Speak" : "Render and play", ImVec2(-1, 38), has_input && !app.jobs.Busy()))
+    {
+        if (speak)
+        {
+            SubmitSpeakRender(app);
+        }
+        else
+        {
+            SubmitSingRender(app);
+        }
     }
     if (s.render)
     {
@@ -176,7 +388,8 @@ void DrawSinging(AppContext &app)
         ImGui::SameLine();
         if (ui::SecondaryButton("Save as WAV"))
         {
-            const auto result = platform::OfferDownload(SanitizeFileName(app.bank->name) + "_singing_preview.wav", EncodeWav(s.render->audio, WavSampleFormat::Pcm16));
+            const std::string suffix = speak ? "_speaking_preview.wav" : "_singing_preview.wav";
+            const auto result = platform::OfferDownload(SanitizeFileName(app.bank->name) + suffix, EncodeWav(s.render->audio, WavSampleFormat::Pcm16));
             if (result.ok)
             {
                 app.Notify("Saved " + result.location, ToastKind::Success);

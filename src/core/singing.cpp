@@ -161,29 +161,34 @@ std::string MidiToNoteName(int midi)
     return std::string(names[((midi % 12) + 12) % 12]) + std::to_string(octave);
 }
 
+std::string LongestPhonemeAt(const std::string &word, size_t position, const PhonemeSet &set)
+{
+    const std::string w = Lower(word);
+    std::string best;
+    for (const auto &entry : set.entries)
+    {
+        const std::string id = Lower(entry.id);
+        if (id.size() > best.size() && w.compare(position, id.size(), id) == 0)
+        {
+            best = entry.id;
+        }
+    }
+    return best;
+}
+
 std::vector<std::string> LyricsToPhonemes(const std::string &lyrics, const PhonemeSet &set, std::vector<std::string> *unknown)
 {
     std::vector<std::string> result;
     std::string word;
     auto flush = [&]()
     {
-        std::string w = Lower(word);
+        const std::string w = Lower(word);
         word.clear();
         size_t i = 0;
         while (i < w.size())
         {
-            size_t best_length = 0;
-            std::string best;
-            for (const auto &entry : set.entries)
-            {
-                const std::string id = Lower(entry.id);
-                if (id.size() > best_length && w.compare(i, id.size(), id) == 0)
-                {
-                    best_length = id.size();
-                    best = entry.id;
-                }
-            }
-            if (best_length == 0)
+            const std::string best = LongestPhonemeAt(w, i, set);
+            if (best.empty())
             {
                 if (unknown)
                 {
@@ -193,7 +198,7 @@ std::vector<std::string> LyricsToPhonemes(const std::string &lyrics, const Phone
                 continue;
             }
             result.push_back(best);
-            i += best_length;
+            i += best.size();
         }
     };
     for (const char c : lyrics)
@@ -292,6 +297,118 @@ std::string FormatScore(const std::vector<SingingNote> &notes)
     return out.str();
 }
 
+double RenderSyllable(
+    std::vector<float> &out, const SingingSample &sample, int output_rate, double start_seconds,
+    double duration_seconds, const std::function<float(double)> &hz_at, const SyllableRenderOptions &options
+)
+{
+    const SingingSample *use = &sample;
+    SingingSample resampled;
+    if (sample.audio.sampleRate != output_rate)
+    {
+        resampled = sample;
+        resampled.audio = dsp::Resample(sample.audio, output_rate); // pitch frames are in seconds
+        use = &resampled;
+    }
+    const auto &audio = use->audio.samples;
+    const double sr = output_rate;
+    const SampleTiming &timing = use->timing;
+    const double offset = timing.offsetMs * sr / 1000.0;
+    const double vowel_start = std::max(offset, timing.vowelStartMs * sr / 1000.0);
+    double sustain_start = std::max(vowel_start, timing.sustainStartMs * sr / 1000.0);
+    double sustain_end = std::max(sustain_start + 1.0, timing.sustainEndMs * sr / 1000.0);
+    const double sample_end = std::min(static_cast<double>(audio.size()), std::max(sustain_end, timing.endMs * sr / 1000.0));
+    sustain_end = std::min(sustain_end, sample_end);
+    sustain_start = std::min(sustain_start, sustain_end - 1.0);
+    const auto marks = BuildPitchMarks(*use, vowel_start, sample_end);
+    if (marks.empty())
+    {
+        return 0.0;
+    }
+
+    const double start_sample = start_seconds * sr;
+    const double note_length = duration_seconds * sr;
+    // Consonant: copied unshifted so it keeps its natural timing, placed before the vowel onset.
+    const double consonant_length = std::min(vowel_start - offset, options.maxConsonantSeconds * sr);
+    if (consonant_length > 1.0)
+    {
+        const double source_begin = vowel_start - consonant_length;
+        const double place = start_sample - consonant_length;
+        const double fade = std::min(consonant_length, 0.005 * sr);
+        for (double i = 0; i < consonant_length; i += 1.0)
+        {
+            const long src = static_cast<long>(source_begin + i);
+            const long dst = static_cast<long>(place + i);
+            if (src >= 0 && src < static_cast<long>(audio.size()) && dst >= 0 && dst < static_cast<long>(out.size()))
+            {
+                const float gain = i < fade ? static_cast<float>(i / fade) : 1.0f;
+                out[dst] += audio[src] * gain * options.gain;
+            }
+        }
+    }
+
+    const double attack_length = sustain_start - vowel_start;
+    const double release_length = std::min(sample_end - sustain_end, options.releaseFraction * note_length);
+    const double loop_length = std::max(1.0, sustain_end - sustain_start);
+    const double crossfade = std::min(options.crossfadeMs * sr / 1000.0, note_length * 0.5);
+    double t_out = start_sample;
+    while (t_out < start_sample + note_length)
+    {
+        const double rel = t_out - start_sample;
+        double source_position;
+        if (rel < attack_length)
+        {
+            source_position = vowel_start + rel;
+        }
+        else if (t_out > start_sample + note_length - release_length)
+        {
+            source_position = sustain_end + (t_out - (start_sample + note_length - release_length));
+        }
+        else
+        {
+            const double k = std::fmod(rel - attack_length, 2.0 * loop_length);
+            source_position = sustain_start + (k < loop_length ? k : 2.0 * loop_length - k);
+        }
+        const PitchMark &mark = NearestMark(marks, source_position);
+        const float hz = hz_at(rel / sr);
+        const double out_period = sr / std::max(30.0f, hz);
+        const double grain_half = std::min(mark.period, out_period * 2.0);
+        const long center_src = static_cast<long>(mark.position);
+        const long center_dst = static_cast<long>(t_out);
+        const double end_fade_start = start_sample + note_length - crossfade;
+        for (long k = -static_cast<long>(grain_half); k <= static_cast<long>(grain_half); ++k)
+        {
+            const long src = center_src + k;
+            const long dst = center_dst + k;
+            if (src < 0 || src >= static_cast<long>(audio.size()) || dst < 0 || dst >= static_cast<long>(out.size()))
+            {
+                continue;
+            }
+            const double w = 0.5 + 0.5 * std::cos(M_PI * k / grain_half);
+            double envelope = 1.0;
+            if (dst > end_fade_start)
+            {
+                envelope = std::max(0.0, 1.0 - (dst - end_fade_start) / std::max(1.0, crossfade));
+            }
+            out[dst] += static_cast<float>(audio[src] * w * envelope) * options.gain;
+        }
+        t_out += out_period;
+    }
+    return std::max(0.0, consonant_length) / sr;
+}
+
+void NormalizePeak(std::vector<float> &samples, float ceiling)
+{
+    const float peak = dsp::PeakLinear(samples);
+    if (peak > ceiling)
+    {
+        for (auto &v : samples)
+        {
+            v *= ceiling / peak;
+        }
+    }
+}
+
 SingingRender RenderSinging(const std::vector<SingingNote> &notes, const SingingSettings &settings, const SampleProvider &provider, int output_rate)
 {
     SingingRender render;
@@ -323,83 +440,16 @@ SingingRender RenderSinging(const std::vector<SingingNote> &notes, const Singing
             note_start += duration;
             continue;
         }
-        AudioBuffer source = sample->audio;
-        SingingSample resampled;
-        const SingingSample *use = sample;
-        if (source.sampleRate != output_rate)
-        {
-            resampled = *sample;
-            resampled.audio = dsp::Resample(source, output_rate);
-            use = &resampled;
-        }
-        const auto &audio = use->audio.samples;
-        const double sr = output_rate;
-        const SampleTiming &timing = use->timing;
-        const double offset = timing.offsetMs * sr / 1000.0;
-        const double vowel_start = std::max(offset, timing.vowelStartMs * sr / 1000.0);
-        double sustain_start = std::max(vowel_start, timing.sustainStartMs * sr / 1000.0);
-        double sustain_end = std::max(sustain_start + 1.0, timing.sustainEndMs * sr / 1000.0);
-        const double sample_end = std::min(static_cast<double>(audio.size()), std::max(sustain_end, timing.endMs * sr / 1000.0));
-        sustain_end = std::min(sustain_end, sample_end);
-        sustain_start = std::min(sustain_start, sustain_end - 1.0);
-        const auto marks = BuildPitchMarks(*use, vowel_start, sample_end);
-        if (marks.empty())
-        {
-            note_start += duration;
-            continue;
-        }
-
-        const double start_sample = note_start * sr;
-        const double note_length = duration * sr;
-        // Consonant: copied unshifted so it keeps its natural timing, placed before the beat.
-        const double consonant_length = std::min(vowel_start - offset, 0.25 * sr);
-        if (consonant_length > 1.0)
-        {
-            const double place = start_sample - consonant_length;
-            const double fade = std::min(consonant_length, 0.005 * sr);
-            for (double i = 0; i < consonant_length; i += 1.0)
-            {
-                const long src = static_cast<long>(offset + i);
-                const long dst = static_cast<long>(place + i);
-                if (src >= 0 && src < static_cast<long>(audio.size()) && dst >= 0 && dst < static_cast<long>(out.size()))
-                {
-                    const float gain = i < fade ? static_cast<float>(i / fade) : 1.0f;
-                    out[dst] += audio[src] * gain * settings.volume * note.velocity;
-                }
-            }
-        }
-
         const float target_hz = MidiToHz(static_cast<float>(note.midiNote + settings.transpose));
-        const double attack_length = sustain_start - vowel_start;
-        const double release_length = std::min(sample_end - sustain_end, 0.3 * note_length);
-        const double loop_length = std::max(1.0, sustain_end - sustain_start);
-        const double crossfade = settings.crossfadeMs * sr / 1000.0;
-        double t_out = start_sample;
-        while (t_out < start_sample + note_length)
+        const float from_hz = previous_hz;
+        auto hz_at = [&](double seconds_in_note)
         {
-            const double rel = t_out - start_sample;
-            double source_position;
-            if (rel < attack_length)
-            {
-                source_position = vowel_start + rel;
-            }
-            else if (t_out > start_sample + note_length - release_length)
-            {
-                source_position = sustain_end + (t_out - (start_sample + note_length - release_length));
-            }
-            else
-            {
-                const double k = std::fmod(rel - attack_length, 2.0 * loop_length);
-                source_position = sustain_start + (k < loop_length ? k : 2.0 * loop_length - k);
-            }
-            const PitchMark &mark = NearestMark(marks, source_position);
-            const double seconds_in_note = rel / sr;
             float hz = target_hz;
-            if (previous_hz > 0.0f && seconds_in_note * 1000.0 < settings.portamentoMs)
+            if (from_hz > 0.0f && seconds_in_note * 1000.0 < settings.portamentoMs)
             {
                 const float p = static_cast<float>(seconds_in_note * 1000.0 / std::max(1.0f, settings.portamentoMs));
                 const float smooth = p * p * (3.0f - 2.0f * p);
-                hz = previous_hz * std::pow(target_hz / previous_hz, smooth);
+                hz = from_hz * std::pow(target_hz / from_hz, smooth);
             }
             const double vibrato_time = seconds_in_note - settings.vibratoDelayMs / 1000.0;
             if (vibrato_time > 0.0 && settings.vibratoDepthCents > 0.0f)
@@ -408,41 +458,17 @@ SingingRender RenderSinging(const std::vector<SingingNote> &notes, const Singing
                 const double cents = settings.vibratoDepthCents * ramp * std::sin(2.0 * M_PI * settings.vibratoRateHz * vibrato_time);
                 hz *= static_cast<float>(std::pow(2.0, cents / 1200.0));
             }
-            const double out_period = sr / std::max(30.0f, hz);
-            const double grain_half = std::min(mark.period, out_period * 2.0);
-            const long center_src = static_cast<long>(mark.position);
-            const long center_dst = static_cast<long>(t_out);
-            const double end_fade_start = start_sample + note_length - crossfade;
-            for (long k = -static_cast<long>(grain_half); k <= static_cast<long>(grain_half); ++k)
-            {
-                const long src = center_src + k;
-                const long dst = center_dst + k;
-                if (src < 0 || src >= static_cast<long>(audio.size()) || dst < 0 || dst >= static_cast<long>(out.size()))
-                {
-                    continue;
-                }
-                const double w = 0.5 + 0.5 * std::cos(M_PI * k / grain_half);
-                double envelope = 1.0;
-                if (dst > end_fade_start)
-                {
-                    envelope = std::max(0.0, 1.0 - (dst - end_fade_start) / std::max(1.0, crossfade));
-                }
-                out[dst] += static_cast<float>(audio[src] * w * envelope) * settings.volume * note.velocity;
-            }
-            t_out += out_period;
-        }
+            return hz;
+        };
+        SyllableRenderOptions options;
+        options.gain = settings.volume * note.velocity;
+        options.crossfadeMs = settings.crossfadeMs;
+        RenderSyllable(out, *sample, output_rate, note_start, duration, hz_at, options);
         previous_hz = target_hz;
         note_start += duration;
     }
     // Gentle overall normalisation so dense passages do not clip.
-    const float peak = dsp::PeakLinear(out);
-    if (peak > 0.95f)
-    {
-        for (auto &v : out)
-        {
-            v *= 0.95f / peak;
-        }
-    }
+    NormalizePeak(out, 0.95f);
     render.audio.samples = std::move(out);
     return render;
 }

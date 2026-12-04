@@ -571,7 +571,7 @@ const char *ScreenName(Screen screen)
     case Screen::Editor:
         return "Voicebank Editor";
     case Screen::Singing:
-        return "Singing Preview";
+        return "Voice Preview";
     case Screen::Dialogue:
         return "Retro Dialogue Studio";
     case Screen::Export:

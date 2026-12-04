@@ -65,7 +65,7 @@ const NavItem NAV_ITEMS[] = {
     {Screen::Recording, "Recording Studio", "Guided phoneme recording"},
     {Screen::Processing, "Audio Processing", "Cleanup settings, raw vs processed"},
     {Screen::Editor, "Voicebank Editor", "Takes, timing and approval"},
-    {Screen::Singing, "Singing Preview", "Experimental lyrics-to-singing preview"},
+    {Screen::Singing, "Voice Preview", "Experimental: sing a melody or speak a sentence"},
     {Screen::Dialogue, "Retro Dialogue Studio", "RPG text sounds from your voice"},
     {Screen::Export, "Export", "Voicebank and sound exports"},
     {Screen::Settings, "Settings", "Audio devices and preferences"},
