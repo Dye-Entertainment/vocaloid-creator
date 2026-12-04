@@ -44,7 +44,7 @@ std::string ProfileToJson(const DialogueProfile &p)
     return j.dump(2);
 }
 
-std::optional<DialogueProfile> ProfileFromJson(const std::string &text, std::string *error)
+std::optional<DialogueProfile> ProfileFromJsonUnchecked(const std::string &text, std::string *error)
 {
     const json j = json::parse(text, nullptr, false);
     if (j.is_discarded() || !j.is_object() || j.value("format", "") != "myvoice-dialogue-profile")
@@ -73,6 +73,17 @@ std::optional<DialogueProfile> ProfileFromJson(const std::string &text, std::str
     }
     p.previewText = j.value("previewText", p.previewText);
     return p;
+}
+
+std::optional<DialogueProfile> ProfileFromJson(const std::string &text, std::string *error)
+{
+    return GuardJsonRead(
+        [&] { return ProfileFromJsonUnchecked(text, error); },
+        [&]
+        {
+            SetError(error, "profile.json contains a value of the wrong type");
+            return std::optional<DialogueProfile>{};
+        });
 }
 } // namespace
 
@@ -229,7 +240,7 @@ std::optional<DialogueVoiceSettings> DialogueProfileStore::LoadPreset(const Dial
     {
         return std::nullopt;
     }
-    return j.get<DialogueVoiceSettings>();
+    return GuardJsonRead([&] { return std::optional<DialogueVoiceSettings>(j.get<DialogueVoiceSettings>()); }, [] { return std::optional<DialogueVoiceSettings>{}; });
 }
 
 std::optional<std::string> DialogueProfileStore::Duplicate(const std::string &directory, const std::string &new_name, std::string *error) const

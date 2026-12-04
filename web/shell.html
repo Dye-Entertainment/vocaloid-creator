@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="MyVoice - create your own singing voicebank and retro dialogue voices in the browser. Recordings stay on your device.">
+  <title>MyVoice - Vocaloid Creator Studio</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #111217; color: #e6e6ee; overflow: hidden;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    #canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; outline: none; }
+    #loading { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+      justify-content: center; gap: 14px; background: radial-gradient(circle at 50% 35%, #2a1838, #111217 60%);
+      transition: opacity .35s ease; z-index: 2; }
+    #loading.hidden { opacity: 0; pointer-events: none; }
+    #loading h1 { margin: 0; font-size: 30px; font-weight: 600; letter-spacing: .3px; }
+    #loading p { margin: 0; color: #9a9aae; font-size: 14px; max-width: 460px; text-align: center; line-height: 1.5; }
+    .bar { width: 260px; height: 6px; border-radius: 3px; background: #23242d; overflow: hidden; }
+    .bar > div { height: 100%; width: 0; background: linear-gradient(90deg, #8b4fd6, #c070ff); transition: width .2s; }
+    #error { color: #ff7a85; display: none; }
+    noscript { color: #ff7a85; }
+  </style>
+</head>
+<body>
+  <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+  <div id="loading">
+    <h1>MyVoice</h1>
+    <div class="bar"><div id="progress"></div></div>
+    <p id="status">Loading the studio...</p>
+    <p>Everything runs in your browser. Recordings and voicebanks are stored on this device only and are never uploaded.</p>
+    <p id="error"></p>
+    <noscript>MyVoice needs JavaScript and WebAssembly.</noscript>
+  </div>
+  <script>
+    (function () {
+      var progress = document.getElementById('progress');
+      var status = document.getElementById('status');
+      var errorBox = document.getElementById('error');
+      var loading = document.getElementById('loading');
+      function fail(message) {
+        errorBox.style.display = 'block';
+        errorBox.textContent = message;
+        status.textContent = 'MyVoice could not start.';
+      }
+      if (typeof WebAssembly !== 'object') {
+        fail('This browser does not support WebAssembly. Please use a current Chrome, Edge, Firefox or Safari.');
+        return;
+      }
+      var canvas = document.getElementById('canvas');
+      canvas.addEventListener('webglcontextlost', function (e) {
+        e.preventDefault();
+        fail('The graphics context was lost. Reload the page - your voicebanks are saved.');
+        loading.classList.remove('hidden');
+      }, false);
+      window.Module = {
+        canvas: canvas,
+        print: function (text) { console.log(text); },
+        printErr: function (text) { console.warn(text); },
+        setStatus: function (text) {
+          if (!text) { return; }
+          var m = text.match(/\((\d+(?:\.\d+)?)\/(\d+)\)/);
+          if (m) { progress.style.width = (100 * parseFloat(m[1]) / parseFloat(m[2])) + '%'; status.textContent = 'Downloading...'; }
+          else { status.textContent = text; }
+        },
+        onRuntimeInitialized: function () { progress.style.width = '100%'; status.textContent = 'Starting...'; },
+        onMyVoiceReady: function () { loading.classList.add('hidden'); canvas.focus(); },
+        onAbort: function (what) { loading.classList.remove('hidden'); fail('Something went wrong: ' + what + '. Reload the page - saved voicebanks are kept.'); }
+      };
+      window.addEventListener('error', function (e) { if (!loading.classList.contains('hidden')) { fail(String(e.message || e)); } });
+    })();
+  </script>
+  {{{ SCRIPT }}}
+</body>
+</html>

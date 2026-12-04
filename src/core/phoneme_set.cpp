@@ -462,7 +462,7 @@ std::vector<PhonemeSet> BuiltInPhonemeSets()
     return {JapaneseBasic(), JapaneseExtended(), English(), Spanish()};
 }
 
-std::optional<PhonemeSet> ParsePhonemeSetJson(const std::string &text, std::string *error)
+static std::optional<PhonemeSet> ParsePhonemeSetJsonUnchecked(const std::string &text, std::string *error)
 {
     const auto json = nlohmann::json::parse(text, nullptr, false);
     if (json.is_discarded() || !json.is_object())
@@ -530,6 +530,20 @@ std::optional<PhonemeSet> ParsePhonemeSetJson(const std::string &text, std::stri
         return std::nullopt;
     }
     return set;
+}
+
+std::optional<PhonemeSet> ParsePhonemeSetJson(const std::string &text, std::string *error)
+{
+    return GuardJsonRead(
+        [&] { return ParsePhonemeSetJsonUnchecked(text, error); },
+        [&]
+        {
+            if (error)
+            {
+                *error = "a field has a value of the wrong type";
+            }
+            return std::optional<PhonemeSet>{};
+        });
 }
 
 std::string PhonemeSetToJson(const PhonemeSet &set)

@@ -1,0 +1,94 @@
+name: Build and deploy MyVoice to GitHub Pages
+
+# Builds the WebAssembly version and publishes it to the gh-pages branch. The gh-pages branch is
+# created by the first successful run. One-time repository setup (see README.md):
+#   1. Add the EVOGINE_SSH_KEY secret (deploy key with read access to the evogine repository).
+#   2. Settings -> Pages -> Build and deployment: "Deploy from a branch", branch gh-pages, folder /.
+#
+# Only the generated site (index.html, myvoice.js/.wasm/.data) is published. The site contains
+# no voice recordings or voicebanks: user data only ever lives in the visitor's browser.
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  EMSDK_VERSION: "7.0.0"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout with the evogine submodule
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+          ssh-key: ${{ secrets.EVOGINE_SSH_KEY }}
+
+      - name: Fetch the evogine submodules MyVoice needs
+        run: make submodules
+
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build clang
+
+      - name: Core unit tests
+        run: make test-core
+
+      - name: Set up emsdk
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ env.EMSDK_VERSION }}
+
+      - name: Build the web version and package the site
+        run: make pages EMSDK="$EMSDK"
+
+      - name: Validate the site
+        run: |
+          for f in index.html myvoice.js myvoice.wasm myvoice.data .nojekyll; do
+            test -e "site/$f" || { echo "missing site/$f" >&2; exit 1; }
+          done
+          if find site -iname '*.wav' -o -iname 'voicebank.json' | grep -q .; then
+            echo "the site must not contain recordings or voicebanks" >&2
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: myvoice-site
+          path: site
+          include-hidden-files: true
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: gh-pages-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: myvoice-site
+          path: site
+
+      - name: Publish to the gh-pages branch
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: gh-pages
+          publish_dir: site
+          user_name: "github-actions[bot]"
+          user_email: "41898282+github-actions[bot]@users.noreply.github.com"
+          commit_message: "Deploy MyVoice ${{ github.sha }}"

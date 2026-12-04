@@ -1,4 +1,5 @@
 #include "core/settings.h"
+#include "core/file_utils.h"
 
 #include <nlohmann/json.hpp>
 
@@ -33,7 +34,7 @@ std::string SettingsToJson(const AppSettings &s)
     return j.dump(2);
 }
 
-AppSettings SettingsFromJson(const std::string &text)
+static AppSettings SettingsFromJsonUnchecked(const std::string &text)
 {
     AppSettings s;
     const json j = json::parse(text, nullptr, false);
@@ -69,6 +70,16 @@ AppSettings SettingsFromJson(const std::string &text)
     s.lastDialogueProfile = j.value("lastDialogueProfile", d.lastDialogueProfile);
     s.firstRun = j.value("firstRun", d.firstRun);
     return s;
+}
+
+AppSettings SettingsFromJson(const std::string &text)
+{
+    return GuardJsonRead(
+        [&] { return SettingsFromJsonUnchecked(text); },
+        [&]
+        {
+            return AppSettings{};
+        });
 }
 
 void PushRecent(AppSettings &settings, const std::string &directory)

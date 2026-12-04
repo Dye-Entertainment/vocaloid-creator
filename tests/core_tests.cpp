@@ -187,6 +187,17 @@ float ZeroCrossingHz(const AudioBuffer &b)
     }
     return crossings / 2.0f / static_cast<float>(DurationSeconds(b));
 }
+TEST(WrongTypedJsonIsRejected)
+{
+    std::string error;
+    CHECK(!VoicebankFromJson(R"({"format":"myvoice-voicebank","formatVersion":1,"name":42,"phonemes":"x"})", &error));
+    CHECK(!error.empty());
+    error.clear();
+    CHECK(!ParsePhonemeSetJson(R"({"id":"x","name":"X","entries":[{"id":5}]})", &error));
+    const AppSettings settings = SettingsFromJson(R"({"uiScale":"big","recentVoicebanks":7})");
+    CHECK_NEAR(settings.uiScale, AppSettings{}.uiScale, 1e-6);
+}
+
 } // namespace
 
 TEST(WavRoundTrip)

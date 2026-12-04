@@ -1,4 +1,5 @@
 #include "core/voicebank.h"
+#include "core/file_utils.h"
 
 #include <nlohmann/json.hpp>
 
@@ -342,7 +343,7 @@ std::string VoicebankToJson(const Voicebank &bank)
     return j.dump(2);
 }
 
-std::optional<Voicebank> VoicebankFromJson(const std::string &text, std::string *error)
+static std::optional<Voicebank> VoicebankFromJsonUnchecked(const std::string &text, std::string *error)
 {
     const json j = json::parse(text, nullptr, false);
     if (j.is_discarded() || !j.is_object())
@@ -479,6 +480,20 @@ std::optional<Voicebank> VoicebankFromJson(const std::string &text, std::string 
         }
     }
     return bank;
+}
+
+std::optional<Voicebank> VoicebankFromJson(const std::string &text, std::string *error)
+{
+    return GuardJsonRead(
+        [&] { return VoicebankFromJsonUnchecked(text, error); },
+        [&]
+        {
+            if (error)
+            {
+                *error = "voicebank.json contains a value of the wrong type";
+            }
+            return std::optional<Voicebank>{};
+        });
 }
 
 std::string TakeMetadataJson(const Voicebank &bank, const PhonemeRecord &record, const SampleTake &take, const QualityReport &raw_report, const QualityReport &processed_report, const std::vector<std::string> &processing_steps, const std::vector<PitchFrame> &pitch)

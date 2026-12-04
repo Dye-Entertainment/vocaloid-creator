@@ -1,4 +1,5 @@
 #pragma once
+#include <exception>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -27,4 +28,25 @@ std::string SanitizeFileName(const std::string &name);
 std::string CurrentIsoTimestamp();
 std::string MakeUniqueId(const std::string &prefix);
 std::string JoinPath(const std::string &a, const std::string &b);
+
+// Runs a JSON reading function and turns nlohmann type errors (a field holding the wrong kind of
+// value) into the fallback result. Builds without exception support (the WebAssembly build) call
+// the function directly.
+template <typename Function, typename Fallback>
+auto GuardJsonRead(Function &&function, Fallback &&fallback) -> decltype(function())
+{
+#if defined(__cpp_exceptions)
+    try
+    {
+        return function();
+    }
+    catch (const std::exception &)
+    {
+        return fallback();
+    }
+#else
+    (void)fallback;
+    return function();
+#endif
+}
 } // namespace myvoice
