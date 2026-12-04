@@ -1,0 +1,21 @@
+{
+  "id": "quick-start-vowels",
+  "name": "Quick start (5 vowels)",
+  "language": "ja",
+  "languageName": "Japanese",
+  "description": "Just the five vowels. A two-minute bank to try the studio, the dialogue voices and the singing preview. Also an example of a custom recording list: drop more files like this one into the PhonemeSets folder.",
+  "vowels": [
+    { "vowel": "a", "f1": 780, "f2": 1300 },
+    { "vowel": "i", "f1": 300, "f2": 2300 },
+    { "vowel": "u", "f1": 350, "f2": 1400 },
+    { "vowel": "e", "f1": 480, "f2": 1950 },
+    { "vowel": "o", "f1": 480, "f2": 880 }
+  ],
+  "entries": [
+    { "id": "a", "display": "A", "vowel": "a", "kind": "vowel", "group": "Vowels", "guide": "Open 'ah' as in 'father', relaxed jaw.", "example": "'a' in 'father'" },
+    { "id": "i", "display": "I", "vowel": "i", "kind": "vowel", "group": "Vowels", "guide": "'ee' as in 'see', lips gently spread.", "example": "'ee' in 'see'" },
+    { "id": "u", "display": "U", "vowel": "u", "kind": "vowel", "group": "Vowels", "guide": "Like 'oo' in 'food' but with relaxed, unrounded lips.", "example": "'oo' in 'food'" },
+    { "id": "e", "display": "E", "vowel": "e", "kind": "vowel", "group": "Vowels", "guide": "'eh' as in 'bed'.", "example": "'e' in 'bed'" },
+    { "id": "o", "display": "O", "vowel": "o", "kind": "vowel", "group": "Vowels", "guide": "'oh' as in 'go', without gliding into 'w'.", "example": "'o' in 'go'" }
+  ]
+}

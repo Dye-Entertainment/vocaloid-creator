@@ -1,0 +1,30 @@
+#pragma once
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace myvoice
+{
+std::optional<std::vector<uint8_t>> ReadBinaryFile(const std::string &path);
+std::optional<std::string> ReadTextFile(const std::string &path);
+
+// Writes to "<path>.tmp", flushes, keeps the previous version as "<path>.bak" and renames the
+// temporary file over the target, so a crash mid-write never leaves a truncated file behind.
+bool WriteFileAtomic(
+    const std::string &path, const void *data, size_t size, bool keep_backup = true
+);
+bool WriteFileAtomic(const std::string &path, const std::string &text);
+bool WriteFileAtomic(
+    const std::string &path, const std::vector<uint8_t> &bytes, bool keep_backup = true
+);
+
+bool EnsureDirectory(const std::string &path);
+bool FileExists(const std::string &path);
+
+// Lowercase, filesystem safe name (letters, digits, '-', '_'); never empty.
+std::string SanitizeFileName(const std::string &name);
+std::string CurrentIsoTimestamp();
+std::string MakeUniqueId(const std::string &prefix);
+std::string JoinPath(const std::string &a, const std::string &b);
+} // namespace myvoice

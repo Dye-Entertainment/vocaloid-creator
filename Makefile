@@ -1,0 +1,46 @@
+SHELL := /bin/bash
+ROOT := $(abspath .)
+EMSDK ?= $(HOME)/emsdk
+CONFIGURATION ?= Release
+PORT ?= 8000
+THIRDPARTY_DIR ?= $(ROOT)/evogine/thirdparty
+LINUX_TOOLCHAIN := $(ROOT)/evogine/src/platform/linux/toolchain/clang-toolchain.cmake
+WEB_TOOLCHAIN := $(ROOT)/evogine/src/platform/emscripten/toolchain/emscripten.cmake
+CMAKE_COMMON = -G Ninja -DCMAKE_BUILD_TYPE=$(CONFIGURATION) -DTHIRDPARTY_DIR=$(THIRDPARTY_DIR)
+EVOGINE_SUBMODULES := imgui miniaudio nlohmannjson sdl stb
+
+.PHONY: help submodules linux run test web serve pages clean
+
+help: ## Show this list of targets
+	@awk -F':' '/^[a-zA-Z0-9_-]+:.*## / { desc = substr($$0, index($$0, "## ") + 3); \
+		printf "  %-12s %s\n", $$1, desc }' $(MAKEFILE_LIST)
+	@echo
+	@echo "Variables: CONFIGURATION (Release), EMSDK (~/emsdk), PORT (8000)"
+
+submodules: ## Fetch evogine and the evogine submodules MyVoice needs
+	git submodule update --init evogine
+	cd evogine && git submodule update --init --depth 1 $(addprefix thirdparty/,$(EVOGINE_SUBMODULES))
+
+linux: ## Build the desktop application and the unit tests (build-linux)
+	cmake -S . -B build-linux --toolchain=$(LINUX_TOOLCHAIN) $(CMAKE_COMMON)
+	cmake --build build-linux
+
+run: linux ## Build and launch the desktop application
+	./build-linux/$(CONFIGURATION)/myvoice
+
+test: linux ## Build and run the core unit tests
+	./build-linux/$(CONFIGURATION)/myvoice-tests
+
+web: ## Build the WebAssembly application with emscripten (build-web)
+	source $(EMSDK)/emsdk_env.sh >/dev/null 2>&1 && \
+	cmake -S . -B build-web --toolchain=$(WEB_TOOLCHAIN) $(CMAKE_COMMON) && \
+	cmake --build build-web
+
+pages: web ## Package the web build into ./site (what gh-pages serves)
+	./tools/package_site.sh build-web site
+
+serve: pages ## Serve ./site on http://localhost:$(PORT)/
+	cd site && python3 -m http.server $(PORT)
+
+clean: ## Delete build folders and ./site
+	rm -rf build-linux build-web site
