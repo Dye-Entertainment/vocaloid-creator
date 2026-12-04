@@ -55,6 +55,15 @@ struct SpeechPlan
 // stop for doubled consonants ("kitte") and the intonation contour.
 SpeechPlan PlanSpeech(const std::string &text, const PhonemeSet &set, float expressiveness);
 
+// How to type a phoneme so PlanSpeech/LyricsToPhonemes read it back as the same entry
+// ("ka", "hah" for the English "h_aa"). Falls back to the id.
+std::string TypeableSpelling(const PhonemeEntry &entry, const PhonemeSet &set);
+
+// A short example text that only uses the given phonemes (ids), one syllable per word so the
+// text cannot be split differently: "ka sa ta, na ha ma." With sentence = false there is no
+// punctuation (singing lyrics). Empty when ids is empty.
+std::string ExampleFromPhonemes(const PhonemeSet &set, const std::vector<std::string> &ids, bool sentence, size_t max_syllables = 12);
+
 // The natural speaking pitch of the voicebank: the median of the samples' mean pitch.
 // Returns `fallback` when no sample has pitch information.
 float NaturalSpeakingPitch(const std::vector<const SingingSample *> &samples, float fallback = 160.0f);

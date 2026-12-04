@@ -774,17 +774,118 @@ TEST(SpeakingPreview)
     CHECK(missing.warnings.size() == 1);
 }
 
+TEST(TypedSyllablesMatchEveryBuiltInSet)
+{
+    for (const auto &set : BuiltInPhonemeSets())
+    {
+        // Every entry can be typed and read back as itself, alone and inside a generated example.
+        std::vector<std::string> ids;
+        for (const auto &entry : set.entries)
+        {
+            const std::string spelling = TypeableSpelling(entry, set);
+            size_t length = 0;
+            CHECK(LongestPhonemeAt(spelling, 0, set, &length) == entry.id && length == spelling.size());
+            ids.push_back(entry.id);
+        }
+        const auto plan = PlanSpeech(ExampleFromPhonemes(set, ids, true, ids.size()), set, 1.0f);
+        CHECK(plan.unknown.empty());
+        CHECK(plan.syllables.size() == ids.size());
+        for (size_t i = 0; i < plan.syllables.size() && i < ids.size(); ++i)
+        {
+            CHECK(plan.syllables[i].phoneme == ids[i]);
+        }
+        std::vector<std::string> unknown;
+        CHECK(LyricsToPhonemes(ExampleFromPhonemes(set, ids, false, 6), set, &unknown).size() == 6 && unknown.empty());
+    }
+    const auto sets = BuiltInPhonemeSets();
+    const PhonemeSet *en = nullptr;
+    for (const auto &set : sets)
+    {
+        if (set.id == "en-cv-basic")
+        {
+            en = &set;
+        }
+    }
+    CHECK(en != nullptr);
+    if (en)
+    {
+        // English ids contain '_' ("s_iy"); the readable spellings must work.
+        const auto plan = PlanSpeech("hee! doo yoo see mee? nah, noo. haa", *en, 1.0f);
+        CHECK(plan.unknown.empty());
+        CHECK(plan.syllables.size() == 8 && plan.syllables[0].phoneme == "h_iy" && plan.syllables[3].phoneme == "s_iy" && plan.syllables[7].phoneme == "h_aa");
+        CHECK(LongestPhonemeAt("ay", 0, *en) == "ay"); // an exact id beats another entry's display ("ey" shows as AY)
+    }
+    CHECK(ExampleFromPhonemes(sets[0], {}, true).empty());
+}
+
+TEST(AutoSaveThresholds)
+{
+    QualityReport good;
+    good.voiceDetected = true;
+    good.score = 92;
+    good.verdict = Verdict::Accepted;
+    good.pronunciation.evaluated = true;
+    good.pronunciation.confidence = 0.8f;
+    AutoSavePolicy policy;
+    CHECK(DecideAutoSave(good, policy).save);
+
+    QualityReport low = good;
+    low.score = 74;
+    low.verdict = Verdict::Accepted;
+    const auto decision = DecideAutoSave(low, policy);
+    CHECK(!decision.save && decision.reason.find("74%") != std::string::npos);
+    policy.minQualityPercent = 70;
+    CHECK(DecideAutoSave(low, policy).save);
+
+    QualityReport mumbled = good;
+    mumbled.pronunciation.confidence = 0.45f;
+    CHECK(!DecideAutoSave(mumbled, policy).save);
+    mumbled.pronunciation.evaluated = false; // vowels-only checks may be skipped
+    CHECK(DecideAutoSave(mumbled, policy).save);
+
+    QualityReport clipped = good;
+    clipped.issues.push_back({IssueSeverity::Error, "clipping", "Clipping."});
+    CHECK(!DecideAutoSave(clipped, policy).save);
+    QualityReport cut = good;
+    cut.cutOffEnd = true;
+    CHECK(!DecideAutoSave(cut, policy).save);
+    QualityReport rejected = good;
+    rejected.verdict = Verdict::Rejected;
+    CHECK(!DecideAutoSave(rejected, policy).save);
+    QualityReport silent = good;
+    silent.voiceDetected = false;
+    CHECK(!DecideAutoSave(silent, policy).save);
+
+    // A real recording: a clean synthetic vowel passes, a heavily clipped one does not.
+    const auto sets = BuiltInPhonemeSets();
+    AnalysisOptions options;
+    options.entry = FindEntry(sets[0], "a");
+    options.phonemeSet = &sets[0];
+    AudioBuffer clean = SyntheticSyllable(200.0f, 780.0f, 1300.0f, 0.8f);
+    const QualityReport clean_report = AnalyzeRecording(clean, options);
+    AudioBuffer loud = clean;
+    for (auto &x : loud.samples)
+    {
+        x = std::clamp(x * 40.0f, -1.0f, 1.0f);
+    }
+    CHECK(!DecideAutoSave(AnalyzeRecording(loud, options), AutoSavePolicy{}).save);
+    CHECK(DecideAutoSave(clean_report, AutoSavePolicy{clean_report.score, 0}).save || clean_report.verdict != Verdict::Accepted);
+}
+
 TEST(SettingsRoundTrip)
 {
     AppSettings settings;
     settings.inputDevice = "USB Mic";
     settings.autoRecordMode = true;
+    settings.autoSaveMinQuality = 85;
+    settings.autoSaveTakes = false;
     PushRecent(settings, "/a");
     PushRecent(settings, "/b");
     PushRecent(settings, "/a");
     const AppSettings loaded = SettingsFromJson(SettingsToJson(settings));
     CHECK(loaded.inputDevice == "USB Mic");
     CHECK(loaded.autoRecordMode);
+    CHECK(loaded.autoSaveMinQuality == 85 && !loaded.autoSaveTakes && loaded.autoSaveMinPronunciation == 60);
     CHECK(loaded.recentVoicebanks.size() == 2 && loaded.recentVoicebanks[0] == "/a");
     CHECK(SettingsFromJson("garbage").inputDevice.empty());
 }

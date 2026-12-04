@@ -43,8 +43,10 @@
    clipping, cut-offs, pitch via YIN, VAD segments), processes it (`ProcessRecording`, adaptive
    strengths from the analysis), re-analyses the result, runs `CheckPronunciation` and estimates
    timing (`EstimateTiming`).
-4. The verdict decides: accepted takes are committed and approved automatically; others are shown
-   with explanations and can be retried or kept.
+4. `DecideAutoSave` compares the report with the user's thresholds (quality score and
+   pronunciation confidence; errors and cut-offs never pass). Passing takes are committed and
+   approved without a click; others are shown with the reason and can be retried or kept (in
+   hands-free mode rejected takes are retried automatically).
 
 ## Processing chain (`processing.cpp`)
 

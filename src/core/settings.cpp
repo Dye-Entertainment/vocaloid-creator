@@ -20,6 +20,9 @@ std::string SettingsToJson(const AppSettings &s)
         {"processingPreset", s.processingPreset},
         {"autoRecordMode", s.autoRecordMode},
         {"autoAdvance", s.autoAdvance},
+        {"autoSaveTakes", s.autoSaveTakes},
+        {"autoSaveMinQuality", s.autoSaveMinQuality},
+        {"autoSaveMinPronunciation", s.autoSaveMinPronunciation},
         {"monitorInput", s.monitorInput},
         {"showPronunciationTips", s.showPronunciationTips},
         {"uiScale", s.uiScale},
@@ -50,6 +53,9 @@ static AppSettings SettingsFromJsonUnchecked(const std::string &text)
     s.processingPreset = j.value("processingPreset", d.processingPreset);
     s.autoRecordMode = j.value("autoRecordMode", d.autoRecordMode);
     s.autoAdvance = j.value("autoAdvance", d.autoAdvance);
+    s.autoSaveTakes = j.value("autoSaveTakes", d.autoSaveTakes);
+    s.autoSaveMinQuality = std::clamp(j.value("autoSaveMinQuality", d.autoSaveMinQuality), 50, 100);
+    s.autoSaveMinPronunciation = std::clamp(j.value("autoSaveMinPronunciation", d.autoSaveMinPronunciation), 0, 100);
     s.monitorInput = j.value("monitorInput", d.monitorInput);
     s.showPronunciationTips = j.value("showPronunciationTips", d.showPronunciationTips);
     s.uiScale = std::clamp(j.value("uiScale", d.uiScale), 0.75f, 2.0f);

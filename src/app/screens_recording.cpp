@@ -71,9 +71,42 @@ void GoTo(AppContext &app, int index)
         app.audio.StopRecording();
     }
     r.entryIndex = index;
+    r.rearmAt = -1.0;
     r.prepared.reset();
     SetPhase(r, RecordPhase::Idle);
     SetMessage(r, "", ToastKind::Info);
+}
+
+void Accept(AppContext &app, bool manual, const std::string &note = {});
+
+// Saves a good take without waiting for the user; otherwise explains why it needs a decision
+// (and retries by itself in hands-free mode when the take was unusable).
+void HandleFinishedTake(AppContext &app)
+{
+    auto &r = app.recording;
+    const QualityReport &report = r.prepared->processing.after;
+    if (!app.settings.autoSaveTakes)
+    {
+        SetMessage(r, SummarizeReport(report), report.verdict == Verdict::Accepted ? ToastKind::Success : report.verdict == Verdict::NeedsReview ? ToastKind::Warning : ToastKind::Error);
+        return;
+    }
+    AutoSavePolicy policy;
+    policy.minQualityPercent = app.settings.autoSaveMinQuality;
+    policy.minPronunciationPercent = app.settings.autoSaveMinPronunciation;
+    const AutoSaveDecision decision = DecideAutoSave(report, policy);
+    if (decision.save)
+    {
+        Accept(app, false, decision.reason);
+        return;
+    }
+    if (report.verdict == Verdict::Rejected && app.settings.autoRecordMode)
+    {
+        SetMessage(r, decision.reason + " Listening again in a moment - or press Keep anyway.", ToastKind::Error);
+        r.rearmAt = app.time + 2.5;
+        return;
+    }
+    const std::string next_step = report.verdict == Verdict::Rejected ? " Retry, or press Keep anyway if it sounds right." : " Listen back, then accept or retry.";
+    SetMessage(r, decision.reason + next_step, report.verdict == Verdict::Rejected ? ToastKind::Error : ToastKind::Warning);
 }
 
 void FinishTake(AppContext &app)
@@ -111,16 +144,15 @@ void FinishTake(AppContext &app)
             }
             state.prepared = std::move(*prepared);
             SetPhase(state, RecordPhase::Review);
-            const QualityReport &report = state.prepared->processing.after;
-            const std::string summary = SummarizeReport(report);
-            SetMessage(state, summary, report.verdict == Verdict::Accepted ? ToastKind::Success : report.verdict == Verdict::NeedsReview ? ToastKind::Warning : ToastKind::Error);
+            HandleFinishedTake(*context);
         };
     });
 }
 
-void Accept(AppContext &app, bool manual)
+void Accept(AppContext &app, bool manual, const std::string &note)
 {
     auto &r = app.recording;
+    r.rearmAt = -1.0;
     if (!r.prepared || !app.bank)
     {
         return;
@@ -152,7 +184,8 @@ void Accept(AppContext &app, bool manual)
         r.entryIndex = next;
     }
     SetPhase(r, RecordPhase::Idle);
-    SetMessage(r, "Recording accepted. " + std::string(app.settings.autoAdvance ? "Next sound:" : ""), ToastKind::Success);
+    const std::string accepted = note.empty() ? "Recording accepted." : note;
+    SetMessage(r, accepted + (app.settings.autoAdvance ? " Next sound:" : ""), ToastKind::Success);
     if (app.settings.autoRecordMode && app.settings.autoAdvance)
     {
         r.rearmAt = app.time + 1.2;
@@ -648,11 +681,35 @@ void DrawRecording(AppContext &app)
             {
                 app.SaveSettings();
             }
-            ImGui::SetItemTooltip("Recording starts when you speak and stops when you finish. Good takes move on automatically.");
+            ImGui::SetItemTooltip("Recording starts when you speak and stops when you finish. With auto-save, good takes are saved and "
+                                  "the next sound starts by itself; unusable takes are retried.");
             ImGui::SameLine();
             if (ImGui::Checkbox("Auto-advance", &app.settings.autoAdvance))
             {
                 app.SaveSettings();
+            }
+            ImGui::SameLine();
+            if (ImGui::Checkbox("Auto-save good takes", &app.settings.autoSaveTakes))
+            {
+                app.SaveSettings();
+            }
+            ImGui::SetItemTooltip("Takes that reach the quality and pronunciation thresholds are saved without pressing Accept. "
+                                  "Anything below them waits for you to listen and decide.");
+            if (app.settings.autoSaveTakes)
+            {
+                ImGui::SetNextItemWidth(170);
+                ImGui::SliderInt("Min. quality", &app.settings.autoSaveMinQuality, 50, 100, "%d%%");
+                if (ImGui::IsItemDeactivatedAfterEdit())
+                {
+                    app.SaveSettings();
+                }
+                ImGui::SameLine(0, 16);
+                ImGui::SetNextItemWidth(170);
+                ImGui::SliderInt("Min. pronunciation", &app.settings.autoSaveMinPronunciation, 0, 100, "%d%%");
+                if (ImGui::IsItemDeactivatedAfterEdit())
+                {
+                    app.SaveSettings();
+                }
             }
         }
         ImGui::EndGroup();

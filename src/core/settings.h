@@ -16,6 +16,9 @@ struct AppSettings
     std::string processingPreset = "automatic";
     bool autoRecordMode = false;  // voice-activated start/stop
     bool autoAdvance = true;      // jump to the next sound after an accepted take
+    bool autoSaveTakes = true;    // save takes that pass the thresholds without pressing Accept
+    int autoSaveMinQuality = 80;  // percent (quality score) a take needs to be saved automatically
+    int autoSaveMinPronunciation = 60; // percent (pronunciation confidence)
     bool monitorInput = false;    // hear the microphone through the speakers
     bool showPronunciationTips = true;
     float uiScale = 1.0f;

@@ -5,6 +5,7 @@
 #include "core/wav.h"
 #include "platform/platform.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <memory>
 
@@ -17,6 +18,33 @@ constexpr int kPreviewRate = 48000;
 
 using SampleMap = std::map<std::string, SingingSample>;
 
+// The take the preview uses for a phoneme: the selected take, unless it was rejected or has no
+// processed audio yet.
+const SampleTake *UsableTake(const PhonemeRecord &record)
+{
+    const SampleTake *take = SelectedTake(record);
+    if (!take || take->processedFile.empty() || take->approval == TakeApproval::Rejected)
+    {
+        return nullptr;
+    }
+    return take;
+}
+
+// Phoneme ids (in recording order) that have a usable take.
+std::vector<std::string> RecordedPhonemes(const Voicebank &bank)
+{
+    std::vector<std::string> ids;
+    for (const auto &entry : bank.phonemeSet.entries)
+    {
+        const auto it = bank.phonemes.find(entry.id);
+        if (it != bank.phonemes.end() && UsableTake(it->second))
+        {
+            ids.push_back(entry.id);
+        }
+    }
+    return ids;
+}
+
 void EnsureSingingCache(AppContext &app)
 {
     auto &s = app.singing;
@@ -25,26 +53,40 @@ void EnsureSingingCache(AppContext &app)
         s.cache.clear();
         s.cacheBank = app.bank->id;
     }
+    // Drop samples whose phoneme lost its take.
+    for (auto it = s.cache.begin(); it != s.cache.end();)
+    {
+        const auto record = app.bank->phonemes.find(it->first);
+        it = record == app.bank->phonemes.end() || !UsableTake(record->second) ? s.cache.erase(it) : std::next(it);
+    }
     for (const auto &[id, record] : app.bank->phonemes)
     {
-        if (s.cache.count(id))
+        const SampleTake *take = UsableTake(record);
+        if (!take)
         {
             continue;
         }
-        const SampleTake *take = SelectedTake(record);
-        if (!take || take->processedFile.empty())
+        // Reload when another take was selected, the take was re-processed or its timing edited.
+        const std::string source = take->id + "|" + take->processedAt + "|" + std::to_string(take->timing.vowelStartMs) + "|" +
+                                   std::to_string(take->timing.sustainStartMs) + "|" + std::to_string(take->timing.sustainEndMs);
+        auto cached = s.cache.find(id);
+        if (cached != s.cache.end() && cached->second.source == source)
         {
             continue;
         }
-        const AudioBuffer *audio = app.LoadAudio(AbsolutePath(*app.bank, take->processedFile));
-        if (!audio)
+        const std::string path = AbsolutePath(*app.bank, take->processedFile);
+        app.InvalidateAudio(path);
+        const AudioBuffer *audio = app.LoadAudio(path);
+        if (!audio || audio->samples.empty())
         {
+            s.cache.erase(id);
             continue;
         }
         SingingSample sample;
         sample.audio = *audio;
         sample.timing = take->timing;
         sample.meanPitchHz = take->meanPitchHz;
+        sample.source = source;
         s.cache[id] = std::move(sample);
     }
 }
@@ -165,8 +207,8 @@ void SubmitSpeakRender(AppContext &app)
     });
 }
 
-// An example sentence that only uses sounds of the given phoneme set's language.
-const char *ExampleSentence(const PhonemeSet &set)
+// An example sentence in the language of the phoneme set.
+const char *LanguageExample(const PhonemeSet &set)
 {
     if (set.language == "es")
     {
@@ -174,9 +216,83 @@ const char *ExampleSentence(const PhonemeSet &set)
     }
     if (set.language == "en")
     {
-        return "hey! haw aa yuw? ay aem fayn.";
+        return "hee! doo yoo see mee? nah, noo.";
     }
     return "konnichiwa! kore wa watashi no koe. sukoshi hayai ka na?";
+}
+
+const char *LanguageLyrics(const PhonemeSet &set)
+{
+    if (set.language == "es")
+    {
+        return "la la la sa ku ra";
+    }
+    if (set.language == "en")
+    {
+        return "lah lah lee loo";
+    }
+    return "sa ku ra sa ku ra";
+}
+
+// True when every syllable of the text is in the set and recorded.
+bool FullyRecorded(const std::string &text, const PhonemeSet &set, const std::vector<std::string> &recorded)
+{
+    const SpeechPlan plan = PlanSpeech(text, set, 1.0f);
+    if (!plan.unknown.empty() || plan.syllables.empty())
+    {
+        return false;
+    }
+    for (const auto &syllable : plan.syllables)
+    {
+        if (std::find(recorded.begin(), recorded.end(), syllable.phoneme) == recorded.end())
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The language example when the bank can say all of it, otherwise one made of recorded sounds.
+std::string ExampleFor(const Voicebank &bank, bool sentence)
+{
+    const std::string example = sentence ? LanguageExample(bank.phonemeSet) : LanguageLyrics(bank.phonemeSet);
+    const auto recorded = RecordedPhonemes(bank);
+    if (recorded.empty() || FullyRecorded(example, bank.phonemeSet, recorded))
+    {
+        return example;
+    }
+    return ExampleFromPhonemes(bank.phonemeSet, recorded, sentence, sentence ? 10 : 8);
+}
+
+// Shows how many sounds are recorded and which ones can be typed.
+void DrawAvailableSounds(AppContext &app)
+{
+    const auto recorded = RecordedPhonemes(*app.bank);
+    const size_t total = app.bank->phonemeSet.entries.size();
+    if (recorded.empty())
+    {
+        ImGui::TextColored(ui::KindColor(ToastKind::Warning), "This voicebank has no usable recordings yet, so the preview is silent.");
+        if (ui::PrimaryButton("Open the Recording Studio"))
+        {
+            app.Navigate(Screen::Recording);
+        }
+        return;
+    }
+    char text[96];
+    std::snprintf(text, sizeof(text), "%zu of %zu sounds recorded", recorded.size(), total);
+    if (ImGui::TreeNode("##available", "%s - what can I type?", text))
+    {
+        std::string list;
+        for (const auto &id : recorded)
+        {
+            if (const PhonemeEntry *entry = FindEntry(app.bank->phonemeSet, id))
+            {
+                list += (list.empty() ? "" : "  ") + TypeableSpelling(*entry, app.bank->phonemeSet);
+            }
+        }
+        ui::MutedWrapped(list.c_str());
+        ImGui::TreePop();
+    }
 }
 
 void DrawModeSwitch(AppContext &app)
@@ -203,9 +319,16 @@ void DrawModeSwitch(AppContext &app)
 void DrawSingInputs(AppContext &app)
 {
     auto &s = app.singing;
+    if (s.lyricsSeededFor != app.bank->id) // first visit, or another bank
+    {
+        std::snprintf(s.lyrics, sizeof(s.lyrics), "%s", ExampleFor(*app.bank, false).c_str());
+        s.lyricsSeededFor = app.bank->id;
+        s.scoreSeeded = false;
+    }
     ui::BeginCard("##lyrics", ImVec2(0, 0), true);
     ui::Heading("1. Lyrics");
     ui::MutedWrapped(("Romanised syllables from " + app.bank->phonemeSet.name + ", separated by spaces.").c_str());
+    DrawAvailableSounds(app);
     ImGui::SetNextItemWidth(-1);
     ImGui::InputText("##lyrics", s.lyrics, sizeof(s.lyrics));
     ImGui::SetNextItemWidth(160);
@@ -235,10 +358,10 @@ void DrawSingInputs(AppContext &app)
 void DrawSpeakInputs(AppContext &app)
 {
     auto &s = app.singing;
-    if (s.sentenceSeededFor != app.bank->phonemeSet.id) // first visit, or a bank with another sound set
+    if (s.sentenceSeededFor != app.bank->id) // first visit, or another bank
     {
-        std::snprintf(s.sentence, sizeof(s.sentence), "%s", ExampleSentence(app.bank->phonemeSet));
-        s.sentenceSeededFor = app.bank->phonemeSet.id;
+        std::snprintf(s.sentence, sizeof(s.sentence), "%s", ExampleFor(*app.bank, true).c_str());
+        s.sentenceSeededFor = app.bank->id;
     }
     ui::BeginCard("##sentence", ImVec2(0, 0), true);
     ui::Heading("1. What should it say?");
@@ -246,10 +369,11 @@ void DrawSpeakInputs(AppContext &app)
                       " (e.g. konnichiwa). Words can be written normally; punctuation adds pauses, "
                       "'?' makes it a question and '!' sounds excited.")
                          .c_str());
+    DrawAvailableSounds(app);
     ImGui::InputTextMultiline("##sentencetext", s.sentence, sizeof(s.sentence), ImVec2(-1, 120));
     if (ui::SecondaryButton("Example sentence"))
     {
-        std::snprintf(s.sentence, sizeof(s.sentence), "%s", ExampleSentence(app.bank->phonemeSet));
+        std::snprintf(s.sentence, sizeof(s.sentence), "%s", ExampleFor(*app.bank, true).c_str());
     }
     ImGui::SameLine();
     if (ui::SecondaryButton("Clear"))

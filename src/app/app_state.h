@@ -160,7 +160,8 @@ struct SingingState
 {
     PreviewMode mode = PreviewMode::Sing;
     char sentence[1024] = "";
-    std::string sentenceSeededFor; // phoneme set the example sentence was picked for
+    std::string sentenceSeededFor; // voicebank the example sentence was picked for
+    std::string lyricsSeededFor;   // voicebank the example lyrics were picked for
     SpeechSettings speech;
     char lyrics[512] = "sa ku ra sa ku ra";
     char score[4096] = "";

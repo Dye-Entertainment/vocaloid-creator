@@ -44,6 +44,7 @@ struct SingingSample
     SampleTiming timing;
     std::vector<PitchFrame> pitch; // TrackPitch() of audio; empty = unknown (PSOLA uses a nominal period)
     float meanPitchHz = 0.0f;      // natural speaking pitch of the take, 0 = unknown
+    std::string source;            // which take/processing this was loaded from (cache key)
 };
 
 // Returns the sample for a phoneme id, or nullptr if the bank has none.
@@ -55,6 +56,9 @@ struct SingingRender
     std::vector<std::string> warnings;
     std::vector<float> noteStartSeconds;
 };
+
+// One warning naming every phoneme that has no recording ("No recording yet for: ka, ki ...").
+std::string MissingRecordingsWarning(const std::vector<std::string> &phonemes, const char *effect);
 
 SingingRender RenderSinging(
     const std::vector<SingingNote> &notes, const SingingSettings &settings,
@@ -80,8 +84,15 @@ double RenderSyllable(
 // Scales the samples down so the peak does not exceed `ceiling` (never boosts).
 void NormalizePeak(std::vector<float> &samples, float ceiling);
 
-// Longest phoneme id of the set that matches `word` at `position` (case-insensitive); empty if none.
-std::string LongestPhonemeAt(const std::string &word, size_t position, const PhonemeSet &set);
+// How an entry can be typed in lyrics or sentences, best first: the id ("ka"), the id without
+// separators ("h_aa" -> "haa") and the display name when it is plain letters ("h_aa" -> "hah",
+// "s_iy" -> "see"). Lower case.
+std::vector<std::string> TypedSpellings(const PhonemeEntry &entry);
+
+// Longest phoneme of the set that matches `word` at `position` (case-insensitive, using
+// TypedSpellings); returns its id, or empty if none. *match_length receives the number of
+// characters consumed (which can differ from the id's length).
+std::string LongestPhonemeAt(const std::string &word, size_t position, const PhonemeSet &set, size_t *match_length = nullptr);
 
 // Splits romanised lyrics into phoneme ids of the set (greedy longest match per word).
 std::vector<std::string> LyricsToPhonemes(

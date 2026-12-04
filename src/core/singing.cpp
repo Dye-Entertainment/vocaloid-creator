@@ -161,19 +161,88 @@ std::string MidiToNoteName(int midi)
     return std::string(names[((midi % 12) + 12) % 12]) + std::to_string(octave);
 }
 
-std::string LongestPhonemeAt(const std::string &word, size_t position, const PhonemeSet &set)
+std::vector<std::string> TypedSpellings(const PhonemeEntry &entry)
+{
+    std::vector<std::string> spellings;
+    auto add = [&](const std::string &text)
+    {
+        if (!text.empty() && std::find(spellings.begin(), spellings.end(), text) == spellings.end())
+        {
+            spellings.push_back(text);
+        }
+    };
+    const std::string id = Lower(entry.id);
+    add(id);
+    std::string letters;
+    for (const char c : id)
+    {
+        if (std::isalpha(static_cast<unsigned char>(c)))
+        {
+            letters.push_back(c);
+        }
+    }
+    add(letters);
+    std::string display;
+    bool plain = !entry.display.empty();
+    for (const char c : entry.display)
+    {
+        if (std::isalpha(static_cast<unsigned char>(c)))
+        {
+            display.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        }
+        else if (c != ' ')
+        {
+            plain = false;
+        }
+    }
+    if (plain)
+    {
+        add(display);
+    }
+    return spellings;
+}
+
+std::string LongestPhonemeAt(const std::string &word, size_t position, const PhonemeSet &set, size_t *match_length)
 {
     const std::string w = Lower(word);
     std::string best;
+    size_t best_length = 0;
+    bool best_is_id = false;
     for (const auto &entry : set.entries)
     {
-        const std::string id = Lower(entry.id);
-        if (id.size() > best.size() && w.compare(position, id.size(), id) == 0)
+        const auto spellings = TypedSpellings(entry);
+        for (size_t k = 0; k < spellings.size(); ++k)
         {
-            best = entry.id;
+            const std::string &spelling = spellings[k];
+            if (w.compare(position, spelling.size(), spelling) != 0)
+            {
+                continue;
+            }
+            // Longer matches win; on a tie an exact id beats another entry's alias.
+            const bool is_id = k == 0;
+            if (spelling.size() > best_length || (spelling.size() == best_length && is_id && !best_is_id))
+            {
+                best = entry.id;
+                best_length = spelling.size();
+                best_is_id = is_id;
+            }
         }
     }
+    if (match_length)
+    {
+        *match_length = best_length;
+    }
     return best;
+}
+
+std::string MissingRecordingsWarning(const std::vector<std::string> &phonemes, const char *effect)
+{
+    std::string list;
+    for (const auto &id : phonemes)
+    {
+        list += (list.empty() ? "" : ", ") + id;
+    }
+    return "No recording yet for: " + list + " (" + effect + "). Record them in the Recording Studio.";
 }
 
 std::vector<std::string> LyricsToPhonemes(const std::string &lyrics, const PhonemeSet &set, std::vector<std::string> *unknown)
@@ -187,7 +256,8 @@ std::vector<std::string> LyricsToPhonemes(const std::string &lyrics, const Phone
         size_t i = 0;
         while (i < w.size())
         {
-            const std::string best = LongestPhonemeAt(w, i, set);
+            size_t length = 0;
+            const std::string best = LongestPhonemeAt(w, i, set, &length);
             if (best.empty())
             {
                 if (unknown)
@@ -198,7 +268,7 @@ std::vector<std::string> LyricsToPhonemes(const std::string &lyrics, const Phone
                 continue;
             }
             result.push_back(best);
-            i += best.size();
+            i += length;
         }
     };
     for (const char c : lyrics)
@@ -423,6 +493,7 @@ SingingRender RenderSinging(const std::vector<SingingNote> &notes, const Singing
     std::vector<float> out(static_cast<size_t>((total_seconds + lead_in + 1.0) * output_rate), 0.0f);
     double note_start = lead_in;
     float previous_hz = 0.0f;
+    std::vector<std::string> missing;
     for (const auto &note : notes)
     {
         const double duration = note.beats * beat_seconds;
@@ -436,7 +507,10 @@ SingingRender RenderSinging(const std::vector<SingingNote> &notes, const Singing
         const SingingSample *sample = provider(note.lyric);
         if (!sample || sample->audio.samples.empty())
         {
-            render.warnings.push_back("No recording for '" + note.lyric + "'; the note is silent.");
+            if (std::find(missing.begin(), missing.end(), note.lyric) == missing.end())
+            {
+                missing.push_back(note.lyric);
+            }
             note_start += duration;
             continue;
         }
@@ -466,6 +540,10 @@ SingingRender RenderSinging(const std::vector<SingingNote> &notes, const Singing
         RenderSyllable(out, *sample, output_rate, note_start, duration, hz_at, options);
         previous_hz = target_hz;
         note_start += duration;
+    }
+    if (!missing.empty())
+    {
+        render.warnings.push_back(MissingRecordingsWarning(missing, "those notes are silent"));
     }
     // Gentle overall normalisation so dense passages do not clip.
     NormalizePeak(out, 0.95f);

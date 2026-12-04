@@ -124,7 +124,8 @@ SpeechPlan PlanSpeech(const std::string &text, const PhonemeSet &set, float expr
         size_t i = 0;
         while (i < word.size())
         {
-            const std::string id = LongestPhonemeAt(word, i, set);
+            size_t length = 0;
+            const std::string id = LongestPhonemeAt(word, i, set, &length);
             if (!id.empty())
             {
                 SpeechSyllable syllable;
@@ -132,7 +133,7 @@ SpeechPlan PlanSpeech(const std::string &text, const PhonemeSet &set, float expr
                 syllable.wordStart = first;
                 plan.syllables.push_back(syllable);
                 first = false;
-                i += id.size();
+                i += length;
                 continue;
             }
             const char c = word[i];
@@ -214,6 +215,52 @@ SpeechPlan PlanSpeech(const std::string &text, const PhonemeSet &set, float expr
     return plan;
 }
 
+std::string TypeableSpelling(const PhonemeEntry &entry, const PhonemeSet &set)
+{
+    auto spellings = TypedSpellings(entry);
+    // Prefer the friendliest spelling: the display name ("hah") over the bare letters ("haa").
+    for (auto it = spellings.rbegin(); it != spellings.rend(); ++it)
+    {
+        const std::string &spelling = *it;
+        const bool letters = std::all_of(spelling.begin(), spelling.end(), [](char c) { return std::isalpha(static_cast<unsigned char>(c)) != 0; });
+        size_t length = 0;
+        if (letters && LongestPhonemeAt(spelling, 0, set, &length) == entry.id && length == spelling.size())
+        {
+            return spelling;
+        }
+    }
+    return entry.id;
+}
+
+std::string ExampleFromPhonemes(const PhonemeSet &set, const std::vector<std::string> &ids, bool sentence, size_t max_syllables)
+{
+    std::vector<std::string> words;
+    // Spread the picks over the list so the example is not just the first row.
+    const size_t count = std::min(ids.size(), max_syllables);
+    for (size_t k = 0; k < count; ++k)
+    {
+        const size_t index = count == ids.size() ? k : k * ids.size() / count;
+        if (const PhonemeEntry *entry = FindEntry(set, ids[index]))
+        {
+            words.push_back(TypeableSpelling(*entry, set));
+        }
+    }
+    std::string text;
+    for (size_t k = 0; k < words.size(); ++k)
+    {
+        if (k > 0)
+        {
+            text += sentence && words.size() > 4 && k == words.size() / 2 ? ", " : " ";
+        }
+        text += words[k];
+    }
+    if (sentence && !text.empty())
+    {
+        text += ".";
+    }
+    return text;
+}
+
 float NaturalSpeakingPitch(const std::vector<const SingingSample *> &samples, float fallback)
 {
     std::vector<float> pitches;
@@ -288,9 +335,9 @@ SingingRender RenderSpeech(const SpeechPlan &plan, const SpeechSettings &setting
         render.noteStartSeconds.push_back(static_cast<float>(p.vowelStart));
         cursor = p.vowelStart + p.duration + syllable.pauseAfterSeconds * pause_scale / speed;
     }
-    for (const auto &id : missing)
+    if (!missing.empty())
     {
-        render.warnings.push_back("No recording for '" + id + "'; it is skipped (a short silence).");
+        render.warnings.push_back(MissingRecordingsWarning(missing, "skipped as a short silence"));
     }
     std::vector<float> out(static_cast<size_t>((cursor + 0.8) * output_rate), 0.0f);
 

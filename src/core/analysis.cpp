@@ -793,6 +793,53 @@ std::string SummarizeReport(const QualityReport &report)
     return worst->message;
 }
 
+AutoSaveDecision DecideAutoSave(const QualityReport &report, const AutoSavePolicy &policy)
+{
+    AutoSaveDecision decision;
+    const int quality = report.score;
+    const int pronunciation = static_cast<int>(std::lround(report.pronunciation.confidence * 100.0f));
+    const std::string scores = "quality " + std::to_string(quality) + "%" +
+                               (report.pronunciation.evaluated ? ", pronunciation " + std::to_string(pronunciation) + "%" : std::string());
+    if (!report.voiceDetected)
+    {
+        decision.reason = "No voice was detected, so the take was not saved.";
+        return decision;
+    }
+    if (report.verdict == Verdict::Rejected)
+    {
+        decision.reason = "The quality check failed (" + scores + "), so the take was not saved.";
+        return decision;
+    }
+    for (const auto &issue : report.issues)
+    {
+        if (issue.severity == IssueSeverity::Error)
+        {
+            decision.reason = "Not saved: " + issue.message;
+            return decision;
+        }
+    }
+    if (report.cutOffStart || report.cutOffEnd)
+    {
+        decision.reason = "Not saved automatically: the sound was cut off (" + scores + ").";
+        return decision;
+    }
+    if (quality < policy.minQualityPercent)
+    {
+        decision.reason = "Not saved automatically: quality " + std::to_string(quality) + "% is below the " +
+                          std::to_string(policy.minQualityPercent) + "% auto-save threshold.";
+        return decision;
+    }
+    if (report.pronunciation.evaluated && pronunciation < policy.minPronunciationPercent)
+    {
+        decision.reason = "Not saved automatically: pronunciation " + std::to_string(pronunciation) + "% is below the " +
+                          std::to_string(policy.minPronunciationPercent) + "% auto-save threshold.";
+        return decision;
+    }
+    decision.save = true;
+    decision.reason = "Saved automatically (" + scores + ").";
+    return decision;
+}
+
 SampleTiming EstimateTiming(const AudioBuffer &buffer, const PhonemeEntry *entry)
 {
     SampleTiming timing;

@@ -135,6 +135,22 @@ PronunciationCheck CheckPronunciation(
 const char *ToString(Verdict verdict);
 std::string SummarizeReport(const QualityReport &report);
 
+// When a take may be saved without the user pressing Accept. Takes below the thresholds stay
+// in review (or are retried in hands-free mode) so poor recordings never end up in the bank.
+struct AutoSavePolicy
+{
+    int minQualityPercent = 80;       // QualityReport::score
+    int minPronunciationPercent = 60; // PronunciationCheck::confidence, when it was evaluated
+};
+
+struct AutoSaveDecision
+{
+    bool save = false;
+    std::string reason; // why it was (not) saved, for the UI
+};
+
+AutoSaveDecision DecideAutoSave(const QualityReport &report, const AutoSavePolicy &policy);
+
 // Sample timing for synthesis, in milliseconds from the start of the (processed) sample.
 // Mirrors the UTAU oto.ini fields so banks can also be exported to UTAU-compatible tools.
 struct SampleTiming

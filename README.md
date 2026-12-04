@@ -22,8 +22,10 @@ It runs as a desktop application and in the browser (WebAssembly), built on the
   - *hands-free*: voice-activity detection starts and stops each take and moves to the next sound.
 - **Automatic checks for every take** – too quiet, clipping, background noise / SNR, cut-off start
   or end, too short/long, unstable pitch, and a heuristic pronunciation confidence (formant- and
-  onset-based, per vowel). Good takes are accepted automatically; problems are explained in plain
-  language with a suggestion.
+  onset-based, per vowel). Only takes that reach adjustable thresholds (default: quality 80 %,
+  pronunciation 60 %, no clipping/noise errors, not cut off) are saved automatically; anything
+  below waits for you to listen and accept or retry (hands-free mode retries unusable takes by
+  itself). Problems are explained in plain language with a suggestion.
 - **Non-destructive processing** – raw recordings are never modified. Every take keeps a raw and a
   processed WAV. Processing (DC removal, high-pass, adaptive spectral noise reduction, click repair,
   silence trim, loudness normalisation to LUFS, peak limiting, optional compression, de-esser,
@@ -44,6 +46,8 @@ It runs as a desktop application and in the browser (WebAssembly), built on the
     phrase, falling statements, rising questions (`?`), livelier exclamations (`!`), pauses for
     punctuation and short stops for doubled consonants. Speed, pitch, expressiveness and pause
     length are adjustable.
+  - Both modes show which sounds are recorded and how to type them (English syllables can be
+    typed as they read, e.g. `see`, `hah`, `too`), and the example text only uses recorded sounds.
 
   Both are previews for checking samples, not a finished singing or text-to-speech synthesiser.
 - **Retro Dialogue Studio** – record a syllable (or reuse a voicebank take) and turn it into
